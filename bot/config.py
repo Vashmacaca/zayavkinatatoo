@@ -89,7 +89,8 @@ def load_config() -> Config:
         work_end = work_start + 1
 
     data_dir = BASE_DIR / "data"
-    web_port = _int_env("WEB_PORT", 8080)
+    # PORT подставляют Render и Railway, WEB_PORT — наш собственный параметр
+    web_port = _int_env("WEB_PORT", _int_env("PORT", 8080))
 
     # В Codespaces адрес приложения всегда можно вычислить из окружения —
     # это надёжнее, чем вписывать его в .env вручную.

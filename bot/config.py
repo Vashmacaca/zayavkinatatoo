@@ -89,6 +89,17 @@ def load_config() -> Config:
         work_end = work_start + 1
 
     data_dir = BASE_DIR / "data"
+    web_port = _int_env("WEB_PORT", 8080)
+
+    # В Codespaces адрес приложения всегда можно вычислить из окружения —
+    # это надёжнее, чем вписывать его в .env вручную.
+    webapp_url = os.getenv("WEBAPP_URL", "").strip()
+    codespace_name = os.getenv("CODESPACE_NAME", "").strip()
+    forwarding_domain = os.getenv(
+        "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", ""
+    ).strip()
+    if codespace_name and forwarding_domain:
+        webapp_url = f"https://{codespace_name}-{web_port}.{forwarding_domain}"
 
     return Config(
         bot_token=token,
@@ -106,9 +117,9 @@ def load_config() -> Config:
         days_ahead=max(1, min(_int_env("DAYS_AHEAD", 14), 60)),
         closed_weekdays=_parse_weekdays(os.getenv("CLOSED_WEEKDAYS"), "1"),
         timezone=_safe_timezone(os.getenv("TIMEZONE", "Europe/Moscow")),
-        webapp_url=os.getenv("WEBAPP_URL", "").strip(),
+        webapp_url=webapp_url,
         web_host=os.getenv("WEB_HOST", "0.0.0.0").strip() or "0.0.0.0",
-        web_port=_int_env("WEB_PORT", 8080),
+        web_port=web_port,
         data_dir=data_dir,
         db_path=data_dir / "tattoo.db",
     )

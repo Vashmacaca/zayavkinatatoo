@@ -15,7 +15,7 @@
     }
   },
   "postCreateCommand": "python -m pip install --upgrade pip && python -m pip install -r requirements.txt",
-  "postStartCommand": "echo 'Готово. Запуск: python run.py'",
+  "postStartCommand": "bash scripts/codespace-run.sh",
   "customizations": {
     "vscode": {
       "extensions": ["ms-python.python"]

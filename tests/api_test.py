@@ -268,7 +268,7 @@ async def run() -> None:
         response = await client.get("/")
         check(response.status == 200, "index.html не отдаётся")
         html = await response.text()
-        check("TatuBot" in html, "index.html не тот")
+        check('<div id="app"' in html, "index.html не тот")
 
         response = await client.get("/static/app.js")
         check(response.status == 200, "app.js не отдаётся")

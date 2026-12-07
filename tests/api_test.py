@@ -194,6 +194,31 @@ async def run() -> None:
         sketch = await sketches.get(sketch_id)
         check(sketch["status"] == "available", "эскиз не вернулся в продажу")
 
+        # 8a. у клиента отменённая запись исчезает из списка
+        response = await client.get("/api/bookings", headers=headers)
+        mine_after_cancel = (await response.json())["items"]
+        check(
+            all(item["id"] != booking_id for item in mine_after_cancel),
+            "отменённая запись осталась в списке клиента",
+        )
+
+        # 8b. эскиз снова доступен клиенту в каталоге
+        response = await client.get("/api/sketches", headers=headers)
+        catalog = {item["id"]: item for item in (await response.json())["items"]}
+        check(
+            catalog[sketch_id]["status"] == "available",
+            "в каталоге эскиз всё ещё забронирован",
+        )
+
+        # 8c. админ по-прежнему видит, что клиент отказался
+        response = await client.get(
+            "/api/admin/bookings?status=cancelled", headers=admin_headers
+        )
+        check(
+            any(item["id"] == booking_id for item in (await response.json())["items"]),
+            "админ не видит отменённую клиентом запись",
+        )
+
         # 9. загрузка референса и запись «своя идея»
         uploaded = await upload_photo(client, headers)
         check(

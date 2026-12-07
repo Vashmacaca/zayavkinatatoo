@@ -75,20 +75,26 @@ class BookingRepository:
             (booking_id,),
         )
 
-    async def for_user(self, user_id: int, limit: int = 10) -> list[aiosqlite.Row]:
-        return await self.db.fetch_all(
-            """
+    async def for_user(
+        self, user_id: int, limit: int = 10, hide_cancelled: bool = True
+    ) -> list[aiosqlite.Row]:
+        """Записи клиента.
+
+        Отменённые самим клиентом записи в его список не попадают (остаются
+        в админке как «Отменена клиентом»), чтобы не засорять историю.
+        """
+        sql = """
             SELECT b.*, s.title AS sketch_title, s.photo_id AS sketch_photo,
                    a.name AS artist_name
             FROM bookings AS b
             LEFT JOIN sketches AS s ON s.id = b.sketch_id
             LEFT JOIN artists AS a ON a.id = b.artist_id
             WHERE b.user_id = ?
-            ORDER BY b.id DESC
-            LIMIT ?
-            """,
-            (user_id, limit),
-        )
+        """
+        if hide_cancelled:
+            sql += " AND b.status != 'cancelled'"
+        sql += " ORDER BY b.id DESC LIMIT ?"
+        return await self.db.fetch_all(sql, (user_id, limit))
 
     async def taken_times(self, date: str, artist_id: int | None = None) -> set[str]:
         """Занятые часы дня.

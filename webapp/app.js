@@ -1585,6 +1585,14 @@
 
     try {
       await api(`/api/bookings/${item.id}/cancel`, { method: "POST" });
+      // Эскиз снова свободен: сбрасываем кэши, иначе каталог покажет старую бронь
+      S.sketches = [];
+      S.days = null;
+      S.masters = null;
+      S.slots = [];
+      S.slotsDate = null;
+      S.draft.artistId = null;
+      S.draft.artistName = "";
       toast("Запись отменена");
       showMy();
     } catch (error) {

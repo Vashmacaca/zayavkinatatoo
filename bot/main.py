@@ -28,8 +28,7 @@ async def _setup_commands(bot: Bot) -> None:
         BotCommand(command="start", description="Открыть приложение"),
         BotCommand(command="help", description="Как записаться"),
     ]
-    if config.admin_ids:
-        commands.append(BotCommand(command="admin", description="Админ-панель"))
+
     await bot.set_my_commands(commands)
 
 

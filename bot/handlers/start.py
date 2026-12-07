@@ -35,7 +35,7 @@ def welcome_text() -> str:
     return "\n".join(lines)
 
 
-def main_kb(is_admin: bool = False) -> InlineKeyboardMarkup:
+def main_kb() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
 
     if config.webapp_url:
@@ -59,16 +59,8 @@ def main_kb(is_admin: bool = False) -> InlineKeyboardMarkup:
                 url=f"https://t.me/{config.support_contact.lstrip('@')}",
             )
         )
-    if is_admin:
-        kb.row(
-            InlineKeyboardButton(text="🛠 Админ-панель", callback_data="adm:panel")
-        )
     kb.adjust(1)
     return kb.as_markup()
-
-
-def _is_admin(tg_id: int | None) -> bool:
-    return tg_id is not None and tg_id in config.admin_ids
 
 
 def help_text() -> str:
@@ -76,7 +68,7 @@ def help_text() -> str:
         "<b>Как записаться</b>\n\n"
         "1. Откройте приложение кнопкой ниже.\n"
         "2. Выберите эскиз или опишите свою идею.\n"
-        "3. Выберите дату, время и мастера.\n"
+        "3. Выберите мастера, затем дату и время.\n"
         "4. Оставьте имя и телефон — мастер подтвердит запись.\n\n"
         "Отменить запись можно в разделе «Мои записи» в приложении."
     )
@@ -85,29 +77,19 @@ def help_text() -> str:
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer(
-        welcome_text(),
-        reply_markup=main_kb(
-            _is_admin(message.from_user.id if message.from_user else None)
-        ),
-    )
+    await message.answer(welcome_text(), reply_markup=main_kb())
 
 
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
-    await message.answer(
-        help_text(),
-        reply_markup=main_kb(
-            _is_admin(message.from_user.id if message.from_user else None)
-        ),
-    )
+    await message.answer(help_text(), reply_markup=main_kb())
 
 
 @router.callback_query(F.data == "menu")
 async def cb_menu(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
     await state.clear()
-    markup = main_kb(_is_admin(call.from_user.id if call.from_user else None))
+    markup = main_kb()
 
     if call.message is None:
         return
@@ -121,7 +103,7 @@ async def cb_menu(call: CallbackQuery, state: FSMContext) -> None:
 async def cb_cancel(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer("Отменено")
     await state.clear()
-    markup = main_kb(_is_admin(call.from_user.id if call.from_user else None))
+    markup = main_kb()
     if call.message is None:
         return
     try:

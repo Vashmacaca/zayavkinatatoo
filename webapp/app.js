@@ -206,7 +206,7 @@
             { class: "back", type: "button", "aria-label": "Назад", onClick: onBack },
             "←"
           )
-        : el("span", { class: "logo" }, "TatuBot"),
+        : el("span", { class: "logo", "aria-hidden": "true" }, ""),
       el("span", { class: "logo" }, right || "")
     );
   }
@@ -591,7 +591,7 @@
         "section",
         { class: "hero" },
         el("span", { class: "label" }, "Тату-студия"),
-        el("h1", { class: "hero__title" }, S.salon?.name || "TatuBot"),
+        el("h1", { class: "hero__title" }, S.salon?.name || "Тату-студия"),
         el(
           "p",
           { class: "hero__lead" },

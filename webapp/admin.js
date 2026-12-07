@@ -124,6 +124,7 @@
   let formModal = null;
   let refreshEl = null;
   let titleMainEl = null;
+  let serialEl = null;
 
   /* ---------------- утилиты ---------------- */
 
@@ -946,6 +947,9 @@
       titleMainEl
     );
 
+    /* моно-номер раздела в шапке — декоративный («01 / 06»), не для скринридеров */
+    serialEl = el("span", { class: "adm__serial", "aria-hidden": "true" });
+
     const back = iconButton("back", "Закрыть админку", () => close(), "adm__icon--back");
     refreshEl = iconButton(
       "refresh",
@@ -954,7 +958,7 @@
       "adm__icon--refresh"
     );
 
-    headEl = el("header", { class: "adm__head" }, back, titleEl, refreshEl);
+    headEl = el("header", { class: "adm__head" }, back, titleEl, serialEl, refreshEl);
     layer = el("div", { class: "adm", id: "tatu-admin", hidden: true });
     layer.append(headEl, tabsEl, mainEl, toastEl);
     document.body.append(layer);
@@ -981,6 +985,14 @@
     if (titleMainEl) titleMainEl.textContent = title || "Админка";
   }
 
+  /* Номер раздела моно-шрифтом в шапке: «03 / 06». */
+  function setSerial() {
+    if (!serialEl) return;
+    const index = TABS.findIndex((item) => item.id === state.tab);
+    const current = String(index < 0 ? 1 : index + 1).padStart(2, "0");
+    serialEl.textContent = `${current} / ${String(TABS.length).padStart(2, "0")}`;
+  }
+
   function renderTabs() {
     if (!tabsEl) return;
     tabsEl.replaceChildren(
@@ -1002,6 +1014,7 @@
       })
     );
     setHead(tabTitle(state.tab));
+    setSerial();
     scrollActiveTab();
   }
 

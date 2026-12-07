@@ -1,12 +1,24 @@
 /* TatuBot Mini App — клиентская часть */
 
 (() => {
+  /** Цвет «хрома» Telegram берём из токена --bg, чтобы не дублировать hex в JS. */
+  function cssColor(name) {
+    try {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    } catch (e) {
+      return "";
+    }
+  }
+
   const tg = window.Telegram?.WebApp;
   if (tg) {
     tg.ready();
     tg.expand();
-    tg.setHeaderColor?.("#0C0C0E");
-    tg.setBackgroundColor?.("#0C0C0E");
+    const chrome = cssColor("--bg");
+    if (chrome) {
+      tg.setHeaderColor?.(chrome);
+      tg.setBackgroundColor?.(chrome);
+    }
   }
 
   const root = document.getElementById("app");
@@ -313,7 +325,10 @@
     );
   }
 
-  /** Пустое состояние с иконкой, заголовком и пояснением. */
+  /**
+   * Пустое состояние: заголовок и пояснение. Эмодзи-иконку не рисуем —
+   * в Nocturne маркером служит красная точка из CSS (.empty--block::before).
+   */
   function emptyState(icon, title, text) {
     return el(
       "div",
@@ -493,9 +508,10 @@
 
   function infoCard() {
     const rows = [];
-    if (S.salon?.address) rows.push(["📍", "Адрес", S.salon.address]);
-    if (S.salon?.phone) rows.push(["📞", "Телефон", S.salon.phone]);
-    if (S.salon?.work) rows.push(["🕒", "Часы", S.salon.work]);
+    // Иконки не рендерим: маркером строки служит красная точка из CSS.
+    if (S.salon?.address) rows.push([null, "Адрес", S.salon.address]);
+    if (S.salon?.phone) rows.push([null, "Телефон", S.salon.phone]);
+    if (S.salon?.work) rows.push([null, "Часы", S.salon.work]);
     if (!rows.length) return null;
 
     return el(
@@ -563,9 +579,9 @@
   function showHome() {
     const secondary = [btn("Мои записи", "ghost", () => showMy())];
     if (S.isArtist) {
-      secondary.push(btn("👤 Кабинет мастера", "ghost", () => openArtist()));
+      secondary.push(btn("Кабинет мастера", "ghost", () => openArtist()));
     }
-    if (S.isAdmin) secondary.push(btn("🛠 Админка", "ghost", () => openAdmin()));
+    if (S.isAdmin) secondary.push(btn("Админка", "ghost", () => openAdmin()));
 
     const salon = infoCard();
 
@@ -692,7 +708,7 @@
     const uploadVisual = () =>
       S.draft.uploadUrl
         ? el("img", { src: S.draft.uploadUrl, alt: "Референс" })
-        : el("span", { class: "upload__icon", "aria-hidden": "true" }, "📷");
+        : el("span", { class: "upload__icon", "aria-hidden": "true" }, "+");
 
     const uploadPreview = el("div", { class: "upload__preview" }, uploadVisual());
     const uploadTitle = el(
@@ -811,7 +827,7 @@
           )
         )
       : emptyState(
-          "🎨",
+          null,
           "В этом стиле пока нет работ",
           "Выберите другой стиль — или опишите свою идею, и мы подберём мастера."
         );
@@ -1152,7 +1168,7 @@
         )
       ),
       emptyState(
-        "🖌️",
+        null,
         hasSketch ? "Выберите другую работу" : "Список мастеров пуст",
         hasSketch
           ? "В каталоге есть работы, под которые уже закреплены мастера."
@@ -1196,7 +1212,6 @@
       : el(
           "div",
           { class: "master__photo master__photo--empty" },
-          el("span", { class: "master__photo-icon", "aria-hidden": "true" }, "👤"),
           el("span", {}, "фото скоро появится")
         );
 
@@ -1312,7 +1327,7 @@
         ),
         dots
       ),
-      btn("🖼 Работы", "ghost", () => openPortfolio(artist), { class: "master__works" }),
+      btn("Работы", "ghost", () => openPortfolio(artist), { class: "master__works" }),
       el("div", { class: "hr" }),
       cta(btn(chosen ? "Продолжить" : "Выбрать этого мастера", "primary", () => chooseMaster(artist)))
     );
@@ -1388,7 +1403,7 @@
             });
           })
         )
-      : emptyState("🖼", "Пока нет работ", `Работы мастера ${artist.name} скоро появятся.`);
+      : emptyState(null, "Пока нет работ", `Работы мастера ${artist.name} скоро появятся.`);
 
     fill(sheetBody, el("div", { class: "sheet__grab" }), header("Работы"), content);
   }
@@ -1570,7 +1585,7 @@
       if (!S.slots.length) {
         return [
           emptyState(
-            "🕒",
+            null,
             "На этот день всё занято",
             "Выберите другой день — там могут быть места."
           ),
@@ -1706,7 +1721,7 @@
       dayChips,
       nothingFree
         ? emptyState(
-            "📅",
+            null,
             "Свободных дней нет",
             "Попробуйте другого мастера — или напишите нам в Telegram."
           )
@@ -1740,19 +1755,20 @@
     const rows = [];
     const sketch = S.draft.sketch;
 
-    rows.push(["🧩", "Работа", sketch ? `«${sketch.title}»` : "Своя идея"]);
+    // Маркеры строк — красные точки из CSS, без эмодзи.
+    rows.push([null, "Работа", sketch ? `«${sketch.title}»` : "Своя идея"]);
 
     if (!sketch) {
       const text = (S.draft.customText || "").trim();
       if (text) {
-        rows.push(["✍️", "Идея", text.length > 70 ? `${text.slice(0, 70)}…` : text]);
+        rows.push([null, "Идея", text.length > 70 ? `${text.slice(0, 70)}…` : text]);
       } else if (S.draft.uploadId) {
-        rows.push(["✍️", "Идея", "референс прикреплён"]);
+        rows.push([null, "Идея", "референс прикреплён"]);
       }
     }
 
-    rows.push(["👤", "Мастер", S.draft.artistName || "любой свободный"]);
-    rows.push(["📅", "Когда", `${prettyDate(S.day)}, ${S.time || "—"}`]);
+    rows.push([null, "Мастер", S.draft.artistName || "любой свободный"]);
+    rows.push([null, "Когда", `${prettyDate(S.day)}, ${S.time || "—"}`]);
 
     return el(
       "div",
@@ -2063,8 +2079,8 @@
       el(
         "div",
         { class: "booking__rows" },
-        metaRow("🧩", "Работа", item.sketch ? `«${item.sketch}»` : "Своя идея"),
-        item.artist ? metaRow("👤", "Мастер", item.artist) : null
+        metaRow(null, "Работа", item.sketch ? `«${item.sketch}»` : "Своя идея"),
+        item.artist ? metaRow(null, "Мастер", item.artist) : null
       ),
       item.can_cancel
         ? el(
@@ -2090,7 +2106,7 @@
         topbar(showHome, "Мои записи"),
         el("div", { class: "page-head" }, el("h1", {}, "Мои записи")),
         emptyState(
-          "🗓",
+          null,
           "Пока нет записей",
           "Выберите эскиз — и запишитесь на удобное время."
         ),

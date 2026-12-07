@@ -519,7 +519,7 @@
       el(
         "div",
         { class: "art__titles" },
-        el("span", { class: "art__kicker" }, "Кабинет мастера"),
+        el("span", { class: "art__kicker" }, "КАБИНЕТ"),
         titleEl
       ),
       refreshEl

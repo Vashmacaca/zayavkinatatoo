@@ -1,14 +1,29 @@
-/* TatuBot Mini App — стили потока записи (booking).
-   Подключается после styles.css и до admin.css.
-   Здесь только то, что специфично для клиентских экранов: базовые токены,
-   карточки, чипсы, скелетоны и тосты уже есть в styles.css. */
+/* TatuBot Mini App — Nocturne: клиентские экраны записи.
+   Подключается после styles.css (дизайн-система Nocturne) и до admin.css.
+   Токены, кнопки, поля, карточки, шторка, тост и скелетоны живут в styles.css;
+   здесь — только оформление клиентских экранов: главная, каталог, шаги записи,
+   шторка эскиза, «Мои записи» и экран успеха.
+   Цвета — только через токены; новых hex-значений нет; приоритетность
+   повышаем специфичностью селектора, а не флагом важности. */
+
+/* ================= локальные алиасы ================= */
+
+/* Одно серифное и одно моноширинное семейство на все клиентские экраны.
+   Токены --font-display/--font-mono приходят из styles.css; фолбэк — системные
+   семейства из арт-дирекшена, чтобы разметка не «поплыла» без них. */
+.app,
+.sheet {
+  --font-display-local: var(--font-display, Georgia, "Times New Roman", serif);
+  --font-mono-local: var(--font-mono, Consolas, "SFMono-Regular", "Courier New", monospace);
+}
 
 /* ================= движение ================= */
 
-@keyframes bk-carousel-in {
+/* Появление контента: только fade + 2px, без «пружин». */
+@keyframes bk-rise {
   from {
     opacity: 0;
-    transform: translateX(10px);
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
@@ -16,42 +31,25 @@
   }
 }
 
-@keyframes bk-chip-pop {
-  0% {
+@keyframes bk-carousel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bk-success-in {
+  from {
+    opacity: 0;
     transform: scale(0.96);
   }
-  60% {
-    transform: scale(1.03);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-@keyframes bk-slot-pop {
-  0% {
-    transform: scale(0.9);
-  }
-  60% {
-    transform: scale(1.04);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-@keyframes bk-success-pop {
-  0% {
-    opacity: 0;
-    transform: scale(0.7);
-  }
-  60% {
+  to {
     opacity: 1;
-    transform: scale(1.04);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
+    transform: none;
   }
 }
 
@@ -68,6 +66,22 @@
 
 .photo-fade.is-error {
   opacity: 1;
+}
+
+/* Фото приглушены: grayscale + контраст, как в арт-дирекшене. */
+.sketch__photo,
+.sheet__photo,
+.master__photo {
+  filter: grayscale(0.85) contrast(1.06) brightness(0.86);
+  transition: opacity var(--motion-slow) var(--ease-out),
+    filter var(--motion-slow) var(--ease-out),
+    transform var(--motion-slow) var(--ease-out);
+}
+
+/* заглушка вместо фото не тонируется */
+.master__photo--empty,
+.sketch__media .skeleton-media {
+  filter: none;
 }
 
 /* ================= шторка ================= */
@@ -88,11 +102,11 @@
   margin-bottom: var(--space-3);
 }
 
+/* заголовки шторки — сериф (семейство и трекинг из базовых h2) */
 .sheet__head h2 {
   margin: 0;
   font-size: var(--font-xl);
   line-height: 1.2;
-  overflow-wrap: anywhere;
 }
 
 .sheet__head .btn {
@@ -115,36 +129,54 @@
   font-size: var(--font-xl);
   line-height: 1.15;
   margin: 0 0 var(--space-2);
-  overflow-wrap: anywhere;
 }
 
 .sheet__desc {
   margin-bottom: var(--space-4);
   font-size: var(--font-sm);
-  line-height: 1.5;
+  line-height: 1.55;
+  color: var(--muted);
 }
 
 .sheet__specs {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-1) var(--space-4);
+  border-radius: var(--radius-md);
+  box-shadow: none;
 }
 
 .sheet__specs .info-row {
   font-size: var(--font-sm);
-  padding: var(--space-2) 0;
+  padding: var(--space-3) 0;
 }
 
+/* подписи характеристик: --muted читается лучше, чем --dim */
+.sheet__specs .dim {
+  color: var(--muted);
+}
+
+/* цены — моно, акцент для мелкого текста */
 .sheet__price {
-  font-weight: 800;
+  font-family: var(--font-mono-local);
+  font-size: var(--font-sm);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
 }
 
 /* «В наличии: N шт.» в шторке эскиза */
 .sheet__stock {
-  font-weight: 700;
+  font-family: var(--font-mono-local);
+  font-size: var(--font-xs);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .sheet__stock.is-out {
-  color: var(--red);
+  color: var(--accent-text);
 }
 
 /* пояснение под шторкой, когда остаток кончился */
@@ -171,28 +203,58 @@
   margin-bottom: var(--space-2);
 }
 
+/* серифный крупный заголовок и лид экрана */
 .page-head h1 {
-  overflow-wrap: anywhere;
+  margin: var(--space-2) 0 var(--space-2);
 }
 
 .page-head p {
   margin-bottom: 0;
   max-width: 46ch;
+  font-size: var(--font-sm);
 }
 
+/* подзаголовок-раздел: моно-лейбл с волосяной линией до края */
 .section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-family: var(--font-mono-local);
   font-size: var(--font-xs);
-  letter-spacing: 0.16em;
+  line-height: 1.2;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--dim);
-  font-weight: 700;
+  color: var(--muted);
+  font-weight: 500;
   margin: var(--space-5) 0 var(--space-3);
+}
+
+.section-title::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--border);
 }
 
 .loading-note {
   margin: var(--space-2) 0 0;
-  font-size: var(--font-sm);
+  font-family: var(--font-mono-local);
+  font-size: var(--font-xs);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
   text-align: center;
+}
+
+/* пустое состояние: красная точка-маркер вместо эмодзи */
+.empty--block::before {
+  content: "";
+  display: block;
+  width: 6px;
+  height: 6px;
+  margin: 0 auto var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
 }
 
 /* ================= главная ================= */
@@ -202,25 +264,24 @@
 }
 
 .hero .label {
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-3);
+  color: var(--accent-text);
 }
 
 .hero__title {
-  font-size: var(--font-3xl);
-  line-height: 1.04;
-  letter-spacing: -0.02em;
-  margin: 0 0 var(--space-3);
+  margin-bottom: var(--space-3);
   overflow-wrap: anywhere;
 }
 
 .hero__lead {
   margin: 0;
   max-width: 34ch;
+  font-size: var(--font-sm);
 }
 
-/* карточка салона: адрес / телефон / часы с эмодзи-иконками */
+/* карточка салона: волосяные линии и красные точки-маркеры */
 .salon {
-  padding: var(--space-4) var(--space-4) var(--space-1);
+  padding: var(--space-1) var(--space-4) var(--space-2);
 }
 
 .salon__head {
@@ -228,37 +289,61 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: var(--space-1);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
 }
 
 .salon__title {
+  font-family: var(--font-mono-local);
   font-size: var(--font-xs);
-  letter-spacing: 0.18em;
+  letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: var(--dim);
-  font-weight: 700;
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .salon__note {
-  font-size: var(--font-xs);
-  letter-spacing: 0.08em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono-local);
+  font-size: 10px;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--accent);
-  font-weight: 700;
+  color: var(--accent-text);
   white-space: nowrap;
+}
+
+.salon__note::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
 }
 
 .salon__row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: 5px minmax(0, 1fr);
   align-items: start;
   gap: var(--space-3);
-  padding: var(--space-2) 0;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.salon__row:last-child {
+  border-bottom: none;
 }
 
 .salon__icon {
-  font-size: 16px;
-  line-height: 1.35;
+  width: 5px;
+  height: 5px;
+  margin-top: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  font-size: 0;
+  line-height: 0;
+  overflow: hidden;
 }
 
 .salon__text {
@@ -268,15 +353,16 @@
 }
 
 .salon__key {
-  font-size: var(--font-xs);
-  letter-spacing: 0.12em;
+  font-family: var(--font-mono-local);
+  font-size: 10px;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--dim);
+  color: var(--muted);
 }
 
 .salon__value {
   font-size: var(--font-sm);
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--text);
   text-align: left;
   overflow-wrap: anywhere;
@@ -292,14 +378,11 @@
   z-index: 30;
   padding: var(--space-3) var(--space-4)
     calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
-  background: linear-gradient(
-    to top,
-    rgba(12, 12, 14, 0.97) 55%,
-    rgba(12, 12, 14, 0.78) 100%
-  );
+  background: var(--bg);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
   border-top: 1px solid var(--border);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 .cta__inner {
@@ -338,36 +421,47 @@ body.has-cta .toast {
 }
 
 .steps__label {
-  font-size: var(--font-xs);
+  color: var(--accent-text);
 }
 
 .steps__now {
+  font-family: var(--font-mono-local);
   font-size: var(--font-xs);
-  letter-spacing: 0.14em;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--dim);
-  font-weight: 700;
+  color: var(--muted);
+  font-weight: 500;
   white-space: nowrap;
 }
 
+/* тонкие линии с красным заполнением */
 .steps .progress {
-  margin: var(--space-2) 0 0;
-}
-
-.steps .progress span {
-  height: 4px;
+  gap: 6px;
+  margin: var(--space-3) 0 0;
 }
 
 .steps .progress span.is-done {
-  background: rgba(216, 255, 62, 0.55);
+  background: var(--accent);
 }
 
-/* ================= чипсы стилей мастера ================= */
+/* ================= чипсы (каталог и стили мастера) ================= */
+
+/* чипсы-фильтры: прямоугольные, моно */
+.chips--styles .chip {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+}
 
 .chip--static {
-  min-height: 0;
-  padding: 5px 10px;
-  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  background: transparent;
 }
 
 /* ================= сетка и карточки эскизов ================= */
@@ -384,21 +478,27 @@ body.has-cta .toast {
   overflow: hidden;
 }
 
-.sketch__photo {
-  transition: opacity var(--motion-slow) var(--ease-out),
-    transform var(--motion-slow) var(--ease-out);
-}
-
+/* подпись карточки — сериф (семейство из базового .sketch__title) */
 .sketch__title {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  font-size: var(--font-sm);
   line-height: 1.3;
-  overflow-wrap: anywhere;
+}
+
+/* цена — моно, акцент для мелкого текста */
+.sketch__price {
+  font-size: 12px;
 }
 
 .sketch__meta {
+  font-family: var(--font-mono-local);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -407,18 +507,18 @@ body.has-cta .toast {
 /* остаток эскиза на карточке: «1 шт.» / «N шт.» */
 .sketch__stock {
   margin-top: var(--space-1);
-  font-size: var(--font-xs);
+  font-family: var(--font-mono-local);
+  font-size: 10px;
   line-height: 1.2;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--dim);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 /* последний экземпляр — акцент, чтобы был заметен */
 .sketch__stock.is-low {
-  color: var(--accent);
-  font-weight: 700;
+  color: var(--accent-text);
 }
 
 /* «0 шт.»: остатка нет, карточка остаётся приглушённой, бейдж — «Закончился» */
@@ -426,49 +526,40 @@ body.has-cta .toast {
   color: var(--muted);
 }
 
-/* эскиз закончился: фото приглушено, бейдж «Закончился»; карточка открывается, записи нет */
+/* эскиз закончился: фото приглушено; карточка открывается, записи нет */
 .sketch--soldout .sketch__photo {
-  opacity: 0.55;
+  opacity: 0.45;
+  filter: grayscale(1) contrast(0.9) brightness(0.72);
 }
 
-.tag--busy.tag--soldout {
-  color: var(--muted);
-  border-color: var(--border);
-}
-
-/* подсветка выбранной карточки эскиза (резерв для шага мастера) */
+/* выбранная карточка: красная рамка + красная подложка (без внутреннего контура) */
 .sketch.is-selected {
   background: var(--accent-soft);
   border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: none;
 }
 
-.sketch.is-selected .sketch__title {
-  color: var(--accent);
-}
-
-.sketch.is-selected .sketch__price {
-  color: var(--text);
-}
-
+/* галочка выбранного: тонкий штамп, без яркой заливки */
 .sketch__check {
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
   width: 26px;
   height: 26px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   display: grid;
   place-items: center;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: 14px;
-  font-weight: 800;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  color: var(--accent-text);
+  font-family: var(--font-mono-local);
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1;
   opacity: 0;
-  transform: scale(0.6);
-  transition: opacity var(--motion-fast) ease,
-    transform var(--motion-base) var(--ease-spring);
+  transform: scale(0.9);
+  transition: opacity var(--motion-fast) var(--ease-out),
+    transform var(--motion-base) var(--ease-out);
 }
 
 .sketch.is-selected .sketch__check {
@@ -478,35 +569,24 @@ body.has-cta .toast {
 
 /* подсказка под формой выбора работы */
 .hint {
+  margin: var(--space-3) 0 0;
+  min-height: 18px;
   font-size: var(--font-sm);
   line-height: 1.45;
   color: var(--muted);
-  margin: var(--space-3) 0 0;
-  min-height: 18px;
 }
 
 .hint.is-ready {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ================= «своя идея» прямо в каталоге ================= */
-
-@keyframes bk-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
 
 .custom-idea {
   margin-top: var(--space-4);
   padding-top: var(--space-1);
   border-top: 1px solid var(--border);
-  animation: bk-reveal var(--motion-base) var(--ease-out);
+  animation: bk-rise var(--motion-base) var(--ease-out);
 }
 
 .custom-idea .section-title {
@@ -523,15 +603,15 @@ body.has-cta .toast {
   margin: var(--space-2) 0 0;
   font-size: var(--font-xs);
   line-height: 1.4;
-  color: var(--dim);
+  color: var(--muted);
 }
 
 .field__error {
   margin: var(--space-2) 0 0;
   font-size: var(--font-xs);
   line-height: 1.4;
-  color: var(--red);
-  font-weight: 600;
+  color: var(--accent-text);
+  font-weight: 500;
 }
 
 .field__error[hidden] {
@@ -545,25 +625,26 @@ body.has-cta .toast {
 }
 
 .field__count {
+  font-family: var(--font-mono-local);
   font-size: var(--font-xs);
-  color: var(--dim);
+  letter-spacing: 0.1em;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .field__count.is-ok {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .input.is-invalid,
 .textarea.is-invalid {
-  border-color: var(--red);
+  border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--danger-soft);
 }
 
 /* зона референса */
 .upload {
   background: var(--card-2);
-  border-radius: var(--radius-md);
 }
 
 .upload__preview {
@@ -582,11 +663,14 @@ body.has-cta .toast {
   height: 100%;
   object-fit: cover;
   display: block;
+  filter: grayscale(0.6) contrast(1.03) brightness(0.9);
 }
 
 .upload__icon {
-  font-size: 20px;
+  font-family: var(--font-mono-local);
+  font-size: 18px;
   line-height: 1;
+  color: var(--muted);
 }
 
 .upload__text {
@@ -597,23 +681,24 @@ body.has-cta .toast {
 
 .upload__title {
   font-size: var(--font-sm);
-  font-weight: 700;
+  font-weight: 500;
   color: var(--text);
 }
 
 .upload__hint {
   font-size: var(--font-xs);
-  color: var(--dim);
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
+/* референс прикреплён — красная рамка, как у выбранного */
 .upload.is-filled {
   border-style: solid;
-  border-color: rgba(216, 255, 62, 0.4);
+  border-color: var(--accent);
 }
 
 .upload:focus-within {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
 
@@ -641,23 +726,13 @@ body.has-cta .toast {
   background: var(--bg-elev);
 }
 
+/* заглушка вместо фото: читаемый цвет (--dim на --bg-elev слишком бледный) */
+.master__photo--empty {
+  color: var(--muted);
+}
+
 .master__media .master__photo {
   margin: 0;
-}
-
-.master__photo--empty {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 6px;
-  color: var(--dim);
-  font-size: var(--font-sm);
-}
-
-.master__photo-icon {
-  font-size: 30px;
-  line-height: 1;
-  opacity: 0.85;
 }
 
 .master__head {
@@ -667,33 +742,34 @@ body.has-cta .toast {
   gap: var(--space-3);
 }
 
+/* имя мастера: сериф из базового .master__name, здесь — обрезка по строкам */
 .master__name {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  overflow-wrap: anywhere;
 }
 
 .master__chosen {
   flex: 0 0 auto;
-  font-size: var(--font-xs);
-  letter-spacing: 0.08em;
+  font-family: var(--font-mono-local);
+  font-size: 9px;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  font-weight: 700;
-  color: var(--accent);
-  border: 1px solid rgba(216, 255, 62, 0.4);
-  border-radius: var(--radius-pill);
-  padding: 4px 9px;
+  font-weight: 500;
+  color: var(--accent-text);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
   white-space: nowrap;
 }
 
+/* комментарий мастера: не разрастается больше четырёх строк */
 .master__comment {
   display: -webkit-box;
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  overflow-wrap: anywhere;
 }
 
 .master__styles {
@@ -716,12 +792,12 @@ body.has-cta .toast {
   padding: var(--space-1) 0 0;
 }
 
-/* Кнопка-точка: визуально маленькая, но зона нажатия 36×44 */
+/* Кнопка-точка: визуально маленькая, но зона нажатия 44×44 */
 .pager__dot {
   position: relative;
   display: grid;
   place-items: center;
-  width: 36px;
+  width: 44px;
   height: 44px;
   padding: 0;
   border: none;
@@ -732,21 +808,23 @@ body.has-cta .toast {
 
 .pager__dot::before {
   content: "";
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: var(--radius-pill);
-  background: var(--border);
+  background: var(--border-strong);
   transition: width var(--motion-base) var(--ease-out),
+    border-radius var(--motion-base) var(--ease-out),
     background-color var(--motion-base) var(--ease-out);
 }
 
 .pager__dot.is-active::before {
-  width: 20px;
+  width: 18px;
+  border-radius: 2px;
   background: var(--accent);
 }
 
 .pager__dot:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-text);
   outline-offset: -4px;
 }
 
@@ -756,6 +834,7 @@ body.has-cta .toast {
   scroll-snap-align: start;
 }
 
+/* день — прямоугольная плитка с моно-датой */
 .day {
   display: grid;
   grid-template-rows: auto auto auto;
@@ -763,8 +842,11 @@ body.has-cta .toast {
   align-content: center;
   gap: 2px;
   min-width: 82px;
-  min-height: 74px;
+  min-height: 76px;
   padding: var(--space-3) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--card-2);
+  font-family: var(--font-mono-local);
   scroll-snap-align: start;
 }
 
@@ -773,39 +855,32 @@ body.has-cta .toast {
 }
 
 .day__weekday {
-  font-size: 10px;
+  font-size: 9px;
   line-height: 1.2;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--dim);
+  color: var(--muted);
   margin: 0;
 }
 
 .day__date {
-  font-size: var(--font-lg);
-  line-height: 1.1;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-size: var(--font-md);
+  line-height: 1.15;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text);
 }
 
 .day__note {
-  font-size: 10px;
+  font-size: 8px;
   line-height: 1.2;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--dim);
-}
-
-.day--busy .day__note {
-  color: rgba(255, 75, 62, 0.85);
-}
-
-.day.is-active {
-  animation: bk-chip-pop var(--motion-base) var(--ease-spring);
+  color: var(--muted);
 }
 
 .day.is-active .day__date {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .day.is-active .day__weekday {
@@ -817,7 +892,7 @@ body.has-cta .toast {
 /* блок времени появляется ниже дней, когда день выбран */
 .times-host {
   margin-top: var(--space-3);
-  animation: bk-reveal var(--motion-base) var(--ease-out);
+  animation: bk-rise var(--motion-base) var(--ease-out);
 }
 
 .times-note {
@@ -828,31 +903,35 @@ body.has-cta .toast {
 }
 
 .times-note--error {
-  color: var(--red);
+  color: var(--accent-text);
 }
 
 /* свежая порция слотов после смены дня — мягкое появление */
 .times--live {
-  animation: bk-reveal var(--motion-fast) var(--ease-out);
+  animation: bk-rise var(--motion-fast) var(--ease-out);
 }
 
 .times-retry {
   margin-top: var(--space-3);
 }
 
-.time {
+/* время — прямоугольные моно-слоты, тап-зона 48px */
+.times .time {
   display: grid;
   place-items: center;
   min-height: 48px;
-  font-variant-numeric: tabular-nums;
+  font-size: var(--font-sm);
 }
 
 .time__value {
   line-height: 1;
 }
 
-.time.is-active {
-  animation: bk-slot-pop var(--motion-base) var(--ease-spring);
+/* выбранное время: красная рамка + красная подложка вместо заливки */
+.times .time.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 /* ================= шаг 3: сводка записи ================= */
@@ -866,40 +945,54 @@ body.has-cta .toast {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--space-1);
 }
 
 .summary__label {
+  font-family: var(--font-mono-local);
   font-size: var(--font-xs);
-  letter-spacing: 0.16em;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--dim);
-  font-weight: 700;
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .summary__badge {
-  font-size: 10px;
-  letter-spacing: 0.08em;
+  font-family: var(--font-mono-local);
+  font-size: 9px;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  font-weight: 700;
-  color: var(--accent);
-  border: 1px solid rgba(216, 255, 62, 0.35);
-  border-radius: var(--radius-pill);
-  padding: 4px 8px;
+  font-weight: 500;
+  color: var(--accent-text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 3px 7px;
   white-space: nowrap;
 }
 
 .summary__row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: 5px minmax(0, 1fr);
   align-items: start;
   gap: var(--space-3);
-  padding: var(--space-2) 0;
+  padding: var(--space-3) 0;
+}
+
+.summary__row:last-child {
+  border-bottom: none;
 }
 
 .summary__icon {
-  font-size: 15px;
-  line-height: 1.35;
+  width: 5px;
+  height: 5px;
+  margin-top: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  font-size: 0;
+  line-height: 0;
+  overflow: hidden;
 }
 
 .summary__text {
@@ -909,15 +1002,16 @@ body.has-cta .toast {
 }
 
 .summary__key {
-  font-size: var(--font-xs);
-  letter-spacing: 0.1em;
+  font-family: var(--font-mono-local);
+  font-size: 10px;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--dim);
+  color: var(--muted);
 }
 
 .summary__value {
   font-size: var(--font-sm);
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--text);
   text-align: left;
   overflow-wrap: anywhere;
@@ -952,6 +1046,16 @@ body.has-cta .toast {
   opacity: 0.72;
 }
 
+/* номер записи — моно */
+.booking__id {
+  font-family: var(--font-mono-local);
+  font-size: var(--font-xs);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+/* статусы — моно-штампы: цвет и рамку задаёт базовый .status--* */
 .booking .status {
   display: inline-flex;
   align-items: center;
@@ -960,8 +1064,8 @@ body.has-cta .toast {
 
 .booking .status::before {
   content: "";
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: var(--radius-pill);
   background: currentColor;
 }
@@ -972,45 +1076,58 @@ body.has-cta .toast {
   flex-wrap: wrap;
   gap: var(--space-2);
   margin: var(--space-1) 0 var(--space-2);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
 }
 
 .booking__date {
-  font-size: var(--font-md);
-  font-weight: 700;
+  font-family: var(--font-display-local);
+  font-size: var(--font-lg);
+  font-weight: 400;
+  letter-spacing: -0.01em;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 
 .booking__time {
+  font-family: var(--font-mono-local);
   font-size: var(--font-sm);
-  font-weight: 700;
-  color: var(--accent);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--accent-text);
   font-variant-numeric: tabular-nums;
 }
 
 .booking__rows {
   display: grid;
-  gap: 2px;
+  gap: 4px;
 }
 
 .meta-row {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  align-items: baseline;
+  grid-template-columns: 5px auto minmax(0, 1fr);
+  align-items: start;
   gap: var(--space-2);
   font-size: var(--font-sm);
 }
 
 .meta-row__icon {
-  font-size: 13px;
-  line-height: 1;
+  width: 5px;
+  height: 5px;
+  margin-top: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  font-size: 0;
+  line-height: 0;
+  overflow: hidden;
 }
 
 .meta-row__key {
-  font-size: var(--font-xs);
-  letter-spacing: 0.08em;
+  font-family: var(--font-mono-local);
+  font-size: 10px;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--dim);
+  color: var(--muted);
 }
 
 .meta-row__value {
@@ -1024,8 +1141,8 @@ body.has-cta .toast {
 }
 
 .booking__cancel {
-  color: var(--red);
-  border-color: rgba(255, 75, 62, 0.35);
+  color: var(--accent-text);
+  border-color: var(--border);
 }
 
 /* ================= успех ================= */
@@ -1035,9 +1152,10 @@ body.has-cta .toast {
   justify-items: center;
   text-align: center;
   gap: var(--space-2);
-  padding: var(--space-5) 0 var(--space-4);
+  padding: var(--space-6) 0 var(--space-4);
 }
 
+/* без ярких заливок: тонкое кольцо и красная галочка */
 .success__check {
   width: 84px;
   height: 84px;
@@ -1045,43 +1163,42 @@ body.has-cta .toast {
   display: grid;
   place-items: center;
   margin-bottom: var(--space-2);
-  background: var(--accent-soft);
-  border: 1px solid rgba(216, 255, 62, 0.35);
-  animation: bk-success-pop 420ms var(--ease-spring);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  animation: bk-success-in var(--motion-slow) var(--ease-out);
 }
 
 .success__check-mark {
-  width: 54px;
-  height: 54px;
-  border-radius: var(--radius-pill);
   display: grid;
   place-items: center;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: 28px;
-  font-weight: 800;
+  background: transparent;
+  color: var(--accent-text);
+  font-family: var(--font-display-local);
+  font-size: 26px;
+  font-weight: 400;
   line-height: 1;
 }
 
 .success__label {
   justify-self: center;
+  color: var(--accent-text);
 }
 
 .success__title {
-  font-size: var(--font-2xl);
-  line-height: 1.05;
   margin: var(--space-2) 0 0;
 }
 
+/* номер записи — моно-штамп на волосяной рамке */
 .success__number {
-  font-size: var(--font-lg);
-  font-weight: 800;
-  letter-spacing: 0.06em;
+  font-family: var(--font-mono-local);
+  font-size: var(--font-sm);
+  font-weight: 500;
+  letter-spacing: 0.16em;
   font-variant-numeric: tabular-nums;
-  color: var(--accent);
-  border: 1px solid rgba(216, 255, 62, 0.35);
-  background: var(--accent-soft);
-  border-radius: var(--radius-pill);
+  color: var(--accent-text);
+  border: 1px solid var(--border);
+  background: transparent;
+  border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-4);
 }
 
@@ -1117,26 +1234,49 @@ body.has-cta .toast {
 }
 
 .portfolio .sketch__title {
-  font-size: var(--font-sm);
+  font-size: var(--font-xs);
   line-height: 1.3;
 }
 
-/* ================= плейсхолдер загрузки фото ================= */
+/* ================= плейсхолдеры загрузки ================= */
 
 .sketch__media .skeleton-media {
   height: 100%;
   aspect-ratio: auto;
 }
 
+/* скелетоны дней и времени — нейтральные плейсхолдеры, а не «карточки» */
+.day--skeleton,
+.times .time--skeleton {
+  background: var(--bg-elev);
+}
+
 /* ================= hover — только для устройств с курсором ================= */
 
 @media (hover: hover) {
   .sketch--tap:hover .sketch__photo {
-    transform: scale(1.04);
+    transform: scale(1.03);
+    filter: grayscale(0.55) contrast(1.04) brightness(0.95);
   }
 
-  .sketch.is-selected:hover {
+  /* закончившийся эскиз остаётся приглушённым и не «оживает» */
+  .sketch--tap.sketch--soldout:hover .sketch__photo {
+    transform: none;
+    filter: grayscale(1) contrast(0.9) brightness(0.72);
+  }
+
+  .times .time.is-active:hover {
     border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
+
+  .pager__dot:hover::before {
+    background: var(--muted);
+  }
+
+  .pager__dot.is-active:hover::before {
+    background: var(--accent);
   }
 
   .upload.is-filled:hover {
@@ -1145,7 +1285,7 @@ body.has-cta .toast {
 
   .booking__cancel:hover {
     color: var(--text);
-    border-color: var(--red);
+    border-color: var(--border-strong);
   }
 }
 
@@ -1167,12 +1307,8 @@ body.has-cta .toast {
   }
 
   .master__styles .chip {
-    font-size: 11px;
-    padding: 5px 9px;
-  }
-
-  .hero__title {
-    font-size: var(--font-2xl);
+    font-size: 9px;
+    padding: 4px 8px;
   }
 }
 
@@ -1185,22 +1321,14 @@ body.has-cta .toast {
     min-width: 76px;
   }
 
-  .time {
-    font-size: 14px;
-    padding: var(--space-3) 3px;
+  .times .time {
+    font-size: 12px;
+    padding: var(--space-3) 2px;
   }
 
   .salon,
   .summary {
     padding: var(--space-3);
-  }
-
-  .hero__title {
-    font-size: 26px;
-  }
-
-  .success__title {
-    font-size: var(--font-xl);
   }
 
   .success__check {
@@ -1209,9 +1337,7 @@ body.has-cta .toast {
   }
 
   .success__check-mark {
-    width: 46px;
-    height: 46px;
-    font-size: 24px;
+    font-size: 22px;
   }
 
   .sheet__body {
@@ -1235,8 +1361,10 @@ body.has-cta .toast {
 @media (prefers-reduced-motion: reduce) {
   .photo-fade,
   .sketch__photo,
+  .sheet__photo,
+  .master__photo,
   .sketch__check,
-  .pager__dot,
+  .pager__dot::before,
   .carousel__track,
   .custom-idea,
   .times-host,

@@ -1,8 +1,78 @@
 /* TatuBot Mini App — стили потока записи (booking).
-   Подключается после styles.css и до admin.css. */
+   Подключается после styles.css и до admin.css.
+   Здесь только то, что специфично для клиентских экранов: базовые токены,
+   карточки, чипсы, скелетоны и тосты уже есть в styles.css. */
 
-/* ---------- шторка: прокрутка длинного содержимого ---------- */
+/* ================= движение ================= */
 
+@keyframes bk-carousel-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bk-chip-pop {
+  0% {
+    transform: scale(0.96);
+  }
+  60% {
+    transform: scale(1.03);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes bk-slot-pop {
+  0% {
+    transform: scale(0.9);
+  }
+  60% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes bk-success-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ================= появление фото ================= */
+
+.photo-fade {
+  opacity: 0;
+  transition: opacity var(--motion-slow) var(--ease-out);
+}
+
+.photo-fade.is-loaded {
+  opacity: 1;
+}
+
+.photo-fade.is-error {
+  opacity: 1;
+}
+
+/* ================= шторка ================= */
+
+/* длинная шторка (галерея работ) должна прокручиваться внутри себя */
 .sheet__body {
   max-height: 86vh;
   overflow-y: auto;
@@ -14,13 +84,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
 }
 
 .sheet__head h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: var(--font-xl);
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
@@ -31,118 +101,967 @@
   white-space: nowrap;
 }
 
-/* ---------- галерея работ мастера ---------- */
-
-.portfolio {
-  gap: 10px;
-  margin-bottom: 4px;
-  /* работы без подписи короче: карточки не растягиваем на высоту соседа,
-     иначе под фото появляется пустая плашка */
-  align-items: start;
+/* карточка эскиза в шторке */
+.sheet__photo-wrap {
+  position: relative;
+  margin-bottom: var(--space-3);
 }
 
-.sketch--static,
-.portfolio .sketch {
+.sheet__photo-wrap .sheet__photo {
+  margin-bottom: 0;
+}
+
+.sheet__title {
+  font-size: var(--font-xl);
+  line-height: 1.15;
+  margin: 0 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.sheet__desc {
+  margin-bottom: var(--space-4);
+  font-size: var(--font-sm);
+  line-height: 1.5;
+}
+
+.sheet__specs {
+  padding: var(--space-3) var(--space-4);
+}
+
+.sheet__specs .info-row {
+  font-size: var(--font-sm);
+  padding: var(--space-2) 0;
+}
+
+.sheet__price {
+  font-weight: 800;
+}
+
+.sheet__actions {
+  display: grid;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+
+.sheet__actions .btn {
+  min-height: 52px;
+}
+
+/* ================= заголовки экранов ================= */
+
+.page-head {
+  margin-bottom: var(--space-2);
+}
+
+.page-head h1 {
+  overflow-wrap: anywhere;
+}
+
+.page-head p {
+  margin-bottom: 0;
+  max-width: 46ch;
+}
+
+.section-title {
+  font-size: var(--font-xs);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+  font-weight: 700;
+  margin: var(--space-5) 0 var(--space-3);
+}
+
+.loading-note {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-sm);
+  text-align: center;
+}
+
+/* ================= главная ================= */
+
+.hero {
+  margin-bottom: var(--space-5);
+}
+
+.hero .label {
+  margin-bottom: var(--space-2);
+}
+
+.hero__title {
+  font-size: var(--font-3xl);
+  line-height: 1.04;
+  letter-spacing: -0.02em;
+  margin: 0 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.hero__lead {
+  margin: 0;
+  max-width: 34ch;
+}
+
+/* карточка салона: адрес / телефон / часы с эмодзи-иконками */
+.salon {
+  padding: var(--space-4) var(--space-4) var(--space-1);
+}
+
+.salon__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-1);
+}
+
+.salon__title {
+  font-size: var(--font-xs);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--dim);
+  font-weight: 700;
+}
+
+.salon__note {
+  font-size: var(--font-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.salon__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.salon__icon {
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.salon__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.salon__key {
+  font-size: var(--font-xs);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.salon__value {
+  font-size: var(--font-sm);
+  line-height: 1.4;
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* ================= нижняя CTA-панель (фиксированная) ================= */
+
+.cta {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  padding: var(--space-3) var(--space-4)
+    calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(
+    to top,
+    rgba(12, 12, 14, 0.97) 55%,
+    rgba(12, 12, 14, 0.78) 100%
+  );
+  border-top: 1px solid var(--border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.cta__inner {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 488px;
+  margin: 0 auto;
+}
+
+.cta .btn {
+  min-height: 52px;
+}
+
+/* резервируем место, чтобы последний контент не прятался под панелью */
+.app.has-cta {
+  padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+}
+
+/* тост не должен прятаться за CTA */
+body.has-cta .toast {
+  bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+}
+
+/* ================= прогресс записи ================= */
+
+.steps {
+  margin: var(--space-4) 0 var(--space-5);
+}
+
+.steps__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.steps__label {
+  font-size: var(--font-xs);
+}
+
+.steps__now {
+  font-size: var(--font-xs);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.steps .progress {
+  margin: var(--space-2) 0 0;
+}
+
+.steps .progress span {
+  height: 4px;
+}
+
+.steps .progress span.is-done {
+  background: rgba(216, 255, 62, 0.55);
+}
+
+/* ================= чипсы стилей мастера ================= */
+
+.chip--static {
+  min-height: 0;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+/* ================= сетка и карточки эскизов ================= */
+
+.sketch--tap {
+  cursor: pointer;
+}
+
+.sketch--static {
   cursor: default;
 }
 
-.portfolio .sketch__body {
-  padding: 8px 10px 10px;
+.sketch__media {
+  overflow: hidden;
 }
 
-.portfolio .sketch__title {
-  font-size: 13px;
+.sketch__photo {
+  transition: opacity var(--motion-slow) var(--ease-out),
+    transform var(--motion-slow) var(--ease-out);
+}
+
+.sketch__title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
-.portfolio .sketch__media {
-  aspect-ratio: 1 / 1;
+.sketch__meta {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* ---------- стили мастера в карусели ---------- */
-
-.master__styles {
-  flex-wrap: wrap;
-  overflow: visible;
-  margin-top: 10px;
-  padding-bottom: 0;
-}
-
-.chip--static {
-  cursor: default;
-  pointer-events: none;
-  font-size: 12px;
-  padding: 6px 10px;
-}
-
-/* ---------- кнопка «Работы» / прочие кнопки в карусели ---------- */
-
-.master__works {
-  margin-top: 12px;
-}
-
-/* ---------- подсказка под формой выбора работы ---------- */
-
-.hint {
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--dim);
-  margin: 10px 0 14px;
-  min-height: 18px;
-}
-
-/* ---------- выбранный эскиз ---------- */
-
+/* выбранный эскиз на шаге 1 */
 .sketch.is-selected {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .sketch.is-selected .sketch__title {
   color: var(--accent);
 }
 
-/* ---------- сброс выбора эскиза («своя идея») ---------- */
+.sketch.is-selected .sketch__price {
+  color: var(--text);
+}
 
+.sketch__check {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity var(--motion-fast) ease,
+    transform var(--motion-base) var(--ease-spring);
+}
+
+.sketch.is-selected .sketch__check {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* «набит» — приглушённый бейдж, «забронирован» остаётся красным из базовых стилей */
+.tag--tattooed {
+  color: var(--muted);
+  border-color: var(--border);
+}
+
+/* подсказка под формой выбора работы */
+.hint {
+  font-size: var(--font-sm);
+  line-height: 1.45;
+  color: var(--muted);
+  margin: var(--space-3) 0 0;
+  min-height: 18px;
+}
+
+.hint.is-ready {
+  color: var(--accent);
+}
+
+/* сброс выбора эскиза («своя идея») */
 .reset-selection {
   display: flex;
-  margin: -2px 0 12px;
+  margin: calc(-1 * var(--space-1)) 0 var(--space-3);
 }
 
 .reset-selection[hidden] {
   display: none;
 }
 
-/* ---------- защита от вылезания за экран ---------- */
+/* ================= формы ================= */
 
-.master__name,
-.master__comment,
-.sketch__title,
-.info-row span {
+.field__hint {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-xs);
+  line-height: 1.4;
+  color: var(--dim);
+}
+
+.field__error {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-xs);
+  line-height: 1.4;
+  color: var(--red);
+  font-weight: 600;
+}
+
+.field__error[hidden] {
+  display: none;
+}
+
+.field__foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-2);
+}
+
+.field__count {
+  font-size: var(--font-xs);
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.field__count.is-ok {
+  color: var(--accent);
+}
+
+.input.is-invalid,
+.textarea.is-invalid {
+  border-color: var(--red);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+/* зона референса */
+.upload {
+  background: var(--card-2);
+  border-radius: var(--radius-md);
+}
+
+.upload__preview {
+  flex: 0 0 auto;
+  width: 54px;
+  height: 54px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.upload__preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.upload__icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.upload__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.upload__title {
+  font-size: var(--font-sm);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.upload__hint {
+  font-size: var(--font-xs);
+  color: var(--dim);
   overflow-wrap: anywhere;
 }
 
-.portfolio img,
-.master__photo {
-  max-width: 100%;
+.upload.is-filled {
+  border-style: solid;
+  border-color: rgba(216, 255, 62, 0.4);
 }
 
-/* шаг «контакты»: длинные подписи в карточке-сводке не растягивают экран */
-.card .info-row {
-  align-items: flex-start;
+.upload:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
-.card .info-row span:first-child {
+/* ================= шаг 2: мастер ================= */
+
+.carousel {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.carousel__track {
+  display: grid;
+  min-width: 0;
+  animation: bk-carousel-in var(--motion-slow) var(--ease-out);
+}
+
+.carousel__track > * {
+  min-width: 0;
+}
+
+.master__media {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-elev);
+}
+
+.master__media .master__photo {
+  margin: 0;
+}
+
+.master__photo--empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  color: var(--dim);
+  font-size: var(--font-sm);
+}
+
+.master__photo-icon {
+  font-size: 30px;
+  line-height: 1;
+  opacity: 0.85;
+}
+
+.master__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.master__name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.master__chosen {
+  flex: 0 0 auto;
+  font-size: var(--font-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--accent);
+  border: 1px solid rgba(216, 255, 62, 0.4);
+  border-radius: var(--radius-pill);
+  padding: 4px 9px;
+  white-space: nowrap;
+}
+
+.master__comment {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.master__styles {
+  flex-wrap: wrap;
+  overflow: visible;
+  margin-top: var(--space-3);
+  padding-bottom: 0;
+}
+
+.master__works {
+  margin-top: var(--space-3);
+}
+
+.pager__dots {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0;
+  padding: var(--space-1) 0 0;
+}
+
+/* Кнопка-точка: визуально маленькая, но зона нажатия 36×44 */
+.pager__dot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+.pager__dot::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+  transition: width var(--motion-base) var(--ease-out),
+    background-color var(--motion-base) var(--ease-out);
+}
+
+.pager__dot.is-active::before {
+  width: 20px;
+  background: var(--accent);
+}
+
+.pager__dot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
+}
+
+/* ================= шаг 3: даты ================= */
+
+.days--dates .day {
+  scroll-snap-align: start;
+}
+
+.day {
+  display: grid;
+  grid-template-rows: auto auto auto;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  min-width: 82px;
+  min-height: 74px;
+  padding: var(--space-3) var(--space-2);
+  scroll-snap-align: start;
+}
+
+.day:active:not([disabled]) {
+  transform: scale(0.97);
+}
+
+.day__weekday {
+  font-size: 10px;
+  line-height: 1.2;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin: 0;
+}
+
+.day__date {
+  font-size: var(--font-lg);
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.day__note {
+  font-size: 10px;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.day--busy .day__note {
+  color: rgba(255, 75, 62, 0.85);
+}
+
+.day.is-active {
+  animation: bk-chip-pop var(--motion-base) var(--ease-spring);
+}
+
+.day.is-active .day__date {
+  color: var(--accent);
+}
+
+.day.is-active .day__weekday {
+  color: var(--muted);
+}
+
+/* ================= шаг 4: время ================= */
+
+.time {
+  display: grid;
+  place-items: center;
+  min-height: 48px;
+  font-variant-numeric: tabular-nums;
+}
+
+.time__value {
+  line-height: 1;
+}
+
+.time.is-active {
+  animation: bk-slot-pop var(--motion-base) var(--ease-spring);
+}
+
+/* ================= шаг 5: сводка записи ================= */
+
+.summary {
+  padding: var(--space-4);
+}
+
+.summary__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.summary__label {
+  font-size: var(--font-xs);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+  font-weight: 700;
+}
+
+.summary__badge {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--accent);
+  border: 1px solid rgba(216, 255, 62, 0.35);
+  border-radius: var(--radius-pill);
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+
+.summary__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.summary__icon {
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.summary__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.summary__key {
+  font-size: var(--font-xs);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.summary__value {
+  font-size: var(--font-sm);
+  line-height: 1.4;
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* длинные значения в карточках не растягивают экран */
+.card .info-row > span:first-child {
   flex: 0 0 auto;
 }
 
-.card .info-row span:last-child {
+.card .info-row > span:last-child {
   text-align: right;
   overflow-wrap: anywhere;
 }
 
-/* ---------- мобильная вёрстка ---------- */
+.card .info-row {
+  align-items: flex-start;
+}
+
+/* ================= мои записи ================= */
+
+.bookings {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.bookings .booking {
+  margin-bottom: 0;
+}
+
+.booking--muted {
+  opacity: 0.72;
+}
+
+.booking .status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.booking .status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
+
+.booking__when {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-2);
+}
+
+.booking__date {
+  font-size: var(--font-md);
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.booking__time {
+  font-size: var(--font-sm);
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.booking__rows {
+  display: grid;
+  gap: 2px;
+}
+
+.meta-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+}
+
+.meta-row__icon {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.meta-row__key {
+  font-size: var(--font-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.meta-row__value {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.booking__actions {
+  display: flex;
+  margin-top: var(--space-3);
+}
+
+.booking__cancel {
+  color: var(--red);
+  border-color: rgba(255, 75, 62, 0.35);
+}
+
+/* ================= успех ================= */
+
+.success {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: var(--space-2);
+  padding: var(--space-5) 0 var(--space-4);
+}
+
+.success__check {
+  width: 84px;
+  height: 84px;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  margin-bottom: var(--space-2);
+  background: var(--accent-soft);
+  border: 1px solid rgba(216, 255, 62, 0.35);
+  animation: bk-success-pop 420ms var(--ease-spring);
+}
+
+.success__check-mark {
+  width: 54px;
+  height: 54px;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.success__label {
+  justify-self: center;
+}
+
+.success__title {
+  font-size: var(--font-2xl);
+  line-height: 1.05;
+  margin: var(--space-2) 0 0;
+}
+
+.success__number {
+  font-size: var(--font-lg);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  border: 1px solid rgba(216, 255, 62, 0.35);
+  background: var(--accent-soft);
+  border-radius: var(--radius-pill);
+  padding: var(--space-2) var(--space-4);
+}
+
+.success__when {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-sm);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.success__note {
+  margin-top: var(--space-4);
+}
+
+.success__note p {
+  margin: 0;
+  font-size: var(--font-sm);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* ================= галерея работ мастера ================= */
+
+.portfolio {
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+  /* работы без подписи короче: карточки не растягиваем на высоту соседа */
+  align-items: start;
+}
+
+.portfolio .sketch__body {
+  padding: var(--space-2) 10px 10px;
+}
+
+.portfolio .sketch__title {
+  font-size: var(--font-sm);
+  line-height: 1.3;
+}
+
+/* ================= плейсхолдер загрузки фото ================= */
+
+.sketch__media .skeleton-media {
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+/* ================= hover — только для устройств с курсором ================= */
+
+@media (hover: hover) {
+  .sketch--tap:hover .sketch__photo {
+    transform: scale(1.04);
+  }
+
+  .sketch.is-selected:hover {
+    border-color: var(--accent);
+  }
+
+  .upload.is-filled:hover {
+    border-color: var(--accent);
+  }
+
+  .booking__cancel:hover {
+    color: var(--text);
+    border-color: var(--red);
+  }
+}
+
+/* ================= мобильная вёрстка ================= */
 
 @media (max-width: 390px) {
   .sheet__head h2 {
@@ -151,8 +1070,8 @@
 
   .sheet__body {
     max-height: 88vh;
-    padding-left: 14px;
-    padding-right: 14px;
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
   }
 
   .portfolio {
@@ -163,6 +1082,54 @@
     font-size: 11px;
     padding: 5px 9px;
   }
+
+  .hero__title {
+    font-size: var(--font-2xl);
+  }
+}
+
+@media (max-width: 360px) {
+  .grid {
+    gap: 10px;
+  }
+
+  .day {
+    min-width: 76px;
+  }
+
+  .time {
+    font-size: 14px;
+    padding: var(--space-3) 3px;
+  }
+
+  .salon,
+  .summary {
+    padding: var(--space-3);
+  }
+
+  .hero__title {
+    font-size: 26px;
+  }
+
+  .success__title {
+    font-size: var(--font-xl);
+  }
+
+  .success__check {
+    width: 72px;
+    height: 72px;
+  }
+
+  .success__check-mark {
+    width: 46px;
+    height: 46px;
+    font-size: 24px;
+  }
+
+  .sheet__body {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+  }
 }
 
 @media (max-width: 340px) {
@@ -170,17 +1137,30 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .times {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .pager__btn {
-    width: 46px;
+  .chips--styles .chip {
+    padding: 0 var(--space-3);
   }
 }
 
-/* горизонтальные ленты не должны тянуть страницу вбок */
-.chips,
-.days {
-  max-width: 100%;
+/* ================= доступность: меньше движения ================= */
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-fade,
+  .sketch__photo,
+  .sketch__check,
+  .pager__dot,
+  .carousel__track,
+  .success__check {
+    transition: none;
+    animation: none;
+  }
+
+  .sketch--tap:hover .sketch__photo {
+    transform: none;
+  }
+
+  .day.is-active,
+  .time.is-active {
+    animation: none;
+  }
 }

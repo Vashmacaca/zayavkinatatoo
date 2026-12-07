@@ -52,13 +52,50 @@
   };
 
   const TABS = [
-    { id: "overview", icon: "📊", title: "Статистика" },
-    { id: "bookings", icon: "🗓", title: "Записи" },
-    { id: "sketches", icon: "🎨", title: "Эскизы" },
-    { id: "artists", icon: "👤", title: "Мастера" },
-    { id: "styles", icon: "🏷", title: "Стили" },
-    { id: "schedule", icon: "⏰", title: "График" },
+    { id: "overview", icon: "overview", title: "Статистика" },
+    { id: "bookings", icon: "bookings", title: "Записи" },
+    { id: "sketches", icon: "sketches", title: "Эскизы" },
+    { id: "artists", icon: "artists", title: "Мастера" },
+    { id: "styles", icon: "styles", title: "Стили" },
+    { id: "schedule", icon: "schedule", title: "График" },
   ];
+
+  /* Инлайн-иконки (без библиотек): stroke = currentColor, 24×24. */
+  const ICONS = {
+    back: '<path d="M15 5.2 8 12l7 6.8"/>',
+    refresh:
+      '<path d="M20.4 12a8.4 8.4 0 1 1-2.6-6.1"/><path d="M20.8 4.2v4.6h-4.6"/>',
+    overview:
+      '<path d="M3.4 20.2h17.2"/><path d="M6.4 20.2v-7.4"/><path d="M12 20.2V4.4"/><path d="M17.6 20.2v-4.6"/>',
+    bookings:
+      '<rect x="3.4" y="5.4" width="17.2" height="15.2" rx="3.4"/><path d="M8 3.2v4"/><path d="M16 3.2v4"/><path d="M3.4 11h17.2"/>',
+    sketches:
+      '<rect x="3.4" y="4.4" width="17.2" height="15.2" rx="3.4"/><circle cx="9" cy="10" r="1.5"/><path d="m4.8 17.8 4.8-4.8 3.6 3.6 2.6-2.6 3.4 3.4"/>',
+    artists:
+      '<circle cx="12" cy="8.2" r="3.6"/><path d="M4.8 20.4a7.4 7.4 0 0 1 14.4 0"/>',
+    styles:
+      '<path d="M20.4 13.4 13.3 20.5a2 2 0 0 1-2.8 0L3.4 13.4V3.4h10l7 7a2 2 0 0 1 0 3z"/><circle cx="8" cy="8" r="1.3"/>',
+    schedule:
+      '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.4V12l3.1 1.9"/>',
+    plus: '<path d="M12 5.4v13.2"/><path d="M5.4 12h13.2"/>',
+    close: '<path d="m6.6 6.6 10.8 10.8"/><path d="M17.4 6.6 6.6 17.4"/>',
+    works:
+      '<path d="m12 3.8 8.4 4.4L12 12.6 3.6 8.2 12 3.8z"/><path d="m3.6 12.8 8.4 4.4 8.4-4.4"/>',
+    daysOff:
+      '<rect x="3.4" y="5.4" width="17.2" height="15.2" rx="3.4"/><path d="M8 3.2v4"/><path d="M16 3.2v4"/><path d="M3.4 11h17.2"/><path d="m9.6 15.2 4.8 4.8"/><path d="m14.4 15.2-4.8 4.8"/>',
+    edit:
+      '<path d="M4.4 19.6h3.6L18.4 9.2 15 5.8 4.4 16.4v3.2z"/><path d="m13.4 7.4 3.4 3.4"/>',
+    image:
+      '<rect x="3.4" y="4.4" width="17.2" height="15.2" rx="3.4"/><circle cx="9" cy="10" r="1.5"/><path d="m4.8 17.8 4.8-4.8 3.6 3.6 2.6-2.6 3.4 3.4"/>',
+    clock:
+      '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.4V12l3.1 1.9"/>',
+    eye: '<path d="M2.8 12S6.2 5.9 12 5.9 21.2 12 21.2 12 17.8 18.1 12 18.1 2.8 12 2.8 12z"/><circle cx="12" cy="12" r="2.6"/>',
+    eyeOff:
+      '<path d="M4.2 4.2l15.6 15.6"/><path d="M9.6 5.9A9.7 9.7 0 0 1 12 5.9c5.8 0 9.2 6.1 9.2 6.1a15 15 0 0 1-2.8 3.6"/><path d="M6.6 7.6A15 15 0 0 0 2.8 12s3.4 6.1 9.2 6.1a9.4 9.4 0 0 0 3.2-.5"/>',
+    trash:
+      '<path d="M4.6 7.2h14.8"/><path d="M9.7 7.2V4.8h4.6v2.4"/><path d="m6.8 7.2.9 12h8.6l.9-12"/><path d="M10.4 10.8v5.2"/><path d="M13.6 10.8v5.2"/>',
+    check: '<path d="m5 12.6 4.4 4.4L19 7.4"/>',
+  };
 
   const MAX_PRICE = 1000000;
 
@@ -88,6 +125,9 @@
   let toastEl = null;
   let toastTimer = null;
   let modalState = null;
+  let formModal = null;
+  let refreshEl = null;
+  let titleMainEl = null;
 
   /* ---------------- утилиты ---------------- */
 
@@ -122,6 +162,35 @@
     }
     for (const child of flattenNodes(children)) node.append(child);
     return node;
+  }
+
+  /* ---------------- иконки ---------------- */
+
+  function svgIcon(name, variant) {
+    const inner = ICONS[name] || ICONS.styles;
+    const classes = ["adm-ico"];
+    if (variant) classes.push(`adm-ico--${variant}`);
+    return el(
+      "span",
+      { class: classes.join(" "), "aria-hidden": "true" },
+      el("span", {
+        class: "adm-ico__svg",
+        html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false">${inner}</svg>`,
+      })
+    );
+  }
+
+  function iconButton(name, label, onClick, extraClass) {
+    return el(
+      "button",
+      {
+        class: `adm__icon${extraClass ? ` ${extraClass}` : ""}`,
+        type: "button",
+        "aria-label": label,
+        onClick,
+      },
+      svgIcon(name, "head")
+    );
   }
 
   function haptic(type) {
@@ -228,7 +297,12 @@
         modalState = null;
       }
 
-      const modal = el("div", { class: "adm-modal" });
+      const modal = el("div", {
+        class: "adm-modal adm-modal--confirm",
+        role: "dialog",
+        "aria-modal": "true",
+        "aria-label": title,
+      });
       let settled = false;
 
       const finish = (value) => {
@@ -263,6 +337,7 @@
         el(
           "div",
           { class: "adm-modal__box" },
+          el("div", { class: "adm-modal__grab", "aria-hidden": "true" }),
           el("div", { class: "adm-modal__title" }, title),
           el("p", { class: "adm-modal__text" }, message),
           el("div", { class: "adm-modal__actions" }, cancel, ok)
@@ -274,9 +349,82 @@
 
       layer.append(modal);
       modalState = { modal, resolve: finish };
-      ok.focus?.();
+      ok.focus?.({ preventScroll: true });
       haptic("light");
     });
+  }
+
+  /* ---------------- шторка-форма ---------------- */
+
+  function openFormModal(options = {}) {
+    const { title = "Форма", subtitle = "", body = null, onClose = null } = options;
+    if (formModal) closeFormModal();
+
+    const modal = el("div", {
+      class: "adm-modal adm-modal--sheet",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": title,
+    });
+    const sheet = el("div", { class: "adm-sheet" });
+    const grab = el("div", { class: "adm-sheet__grab", "aria-hidden": "true" });
+    const closeBtn = el(
+      "button",
+      { class: "adm-sheet__close", type: "button", "aria-label": "Закрыть форму" },
+      svgIcon("close", "btn")
+    );
+    const head = el(
+      "div",
+      { class: "adm-sheet__head" },
+      el(
+        "div",
+        { class: "adm-sheet__titles" },
+        el("div", { class: "adm-sheet__title" }, title),
+        subtitle ? el("div", { class: "adm-sheet__subtitle" }, subtitle) : null
+      ),
+      closeBtn
+    );
+    const bodyEl = el("div", { class: "adm-sheet__body" }, body);
+
+    sheet.append(grab, head, bodyEl);
+    modal.append(sheet);
+
+    const close = () => closeFormModal();
+    closeBtn.addEventListener("click", close);
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) close();
+    });
+
+    layer.append(modal);
+    formModal = { modal, onClose };
+
+    sheet.setAttribute("tabindex", "-1");
+    requestAnimationFrame(() => {
+      try {
+        sheet.focus({ preventScroll: true });
+      } catch (error) {
+        /* ignore */
+      }
+    });
+    haptic("light");
+    return bodyEl;
+  }
+
+  function closeFormModal(silent) {
+    if (!formModal) return;
+    const { modal, onClose } = formModal;
+    formModal = null;
+    modal.remove();
+    state.sketchFormOpen = false;
+    state.artistFormOpen = false;
+    state.styleFormOpen = false;
+    if (!silent && typeof onClose === "function") {
+      try {
+        onClose();
+      } catch (error) {
+        /* ignore */
+      }
+    }
   }
 
   /* ---------------- мелкие помощники ---------------- */
@@ -297,19 +445,40 @@
   }
 
   function loadingBox(text = "Загружаю…") {
-    return el("div", { class: "adm-loading" }, text);
+    return el(
+      "div",
+      { class: "adm-loading", role: "status" },
+      el("span", { class: "adm-loading__text" }, text),
+      el(
+        "span",
+        { class: "adm-skeleton", "aria-hidden": "true" },
+        el("span", { class: "adm-skeleton__line" }),
+        el("span", { class: "adm-skeleton__line adm-skeleton__line--short" }),
+        el("span", { class: "adm-skeleton__line" })
+      )
+    );
   }
 
-  function emptyBox(text) {
-    return el("div", { class: "adm-empty" }, text);
+  function emptyBox(text, icon) {
+    return el(
+      "div",
+      { class: "adm-empty" },
+      icon ? el("div", { class: "adm-empty__icon" }, svgIcon(icon, "empty")) : null,
+      el("p", { class: "adm-empty__text" }, text)
+    );
   }
 
   function errorPanel(error, retry) {
     return el(
       "div",
-      { class: "adm-error" },
-      el("div", { class: "adm-card__title" }, "Ошибка"),
-      el("p", { class: "adm-hint" }, errMsg(error)),
+      { class: "adm-error", role: "alert" },
+      el(
+        "div",
+        { class: "adm-error__head" },
+        el("span", { class: "adm-error__icon", "aria-hidden": "true" }, "!"),
+        el("div", { class: "adm-error__title" }, "Ошибка")
+      ),
+      el("p", { class: "adm-error__text" }, errMsg(error)),
       retry ? btn("Повторить", "ghost", () => retry(), { block: true }) : null
     );
   }
@@ -323,14 +492,28 @@
     );
   }
 
+  function toolbar(metaText, extra) {
+    return el(
+      "div",
+      { class: "adm-toolbar" },
+      el("span", { class: "adm-count" }, metaText || ""),
+      extra || null
+    );
+  }
+
   function backRow(titleText, onBack) {
     return el(
       "div",
       { class: "adm-backrow" },
       el(
         "button",
-        { class: "adm__icon", type: "button", "aria-label": "Назад", onClick: onBack },
-        "←"
+        {
+          class: "adm-backrow__btn",
+          type: "button",
+          "aria-label": "Назад",
+          onClick: onBack,
+        },
+        svgIcon("back", "btn")
       ),
       el("span", { class: "adm-backrow__title" }, titleText)
     );
@@ -349,7 +532,9 @@
         class: classes.join(" "),
         type: "button",
         disabled: extra.disabled,
+        "aria-label": extra.ariaLabel,
       },
+      extra.icon ? svgIcon(extra.icon, "btn") : null,
       text
     );
 
@@ -367,9 +552,13 @@
 
   async function busy(button, task, busyText = "…") {
     if (!button || button.disabled) return null;
-    const previous = button.textContent;
+    const previous = button.innerHTML;
     button.disabled = true;
-    button.textContent = busyText;
+    button.classList.add("is-busy");
+    button.replaceChildren(
+      el("span", { class: "adm-spinner", "aria-hidden": "true" }),
+      document.createTextNode(busyText)
+    );
     try {
       return await task();
     } catch (error) {
@@ -378,7 +567,8 @@
     } finally {
       if (button.isConnected) {
         button.disabled = false;
-        button.textContent = previous;
+        button.classList.remove("is-busy");
+        button.innerHTML = previous;
       }
     }
   }
@@ -453,32 +643,43 @@
   }
 
   function uploadPicker(options = {}) {
-    const { url = null, kind = "sketch", label = "Выбрать фото" } = options;
+    const {
+      url = null,
+      kind = "sketch",
+      label = "Выбрать фото",
+      hint = "JPG или PNG",
+    } = options;
     const picker = { uploadId: null, node: null };
     let previewUrl = url;
 
     const box = el("div", { class: "adm-photo" });
-    const paint = () => {
+    const paint = (loading) => {
+      box.classList.toggle("is-busy", Boolean(loading));
       box.replaceChildren(
         ...flattenNodes([
-          previewUrl ? el("img", { src: previewUrl, alt: "" }) : el("span", {}, "нет фото"),
+          previewUrl
+            ? el("img", { src: previewUrl, alt: "", loading: "lazy" })
+            : el("span", { class: "adm-photo__empty" }, "нет фото"),
+          loading ? el("span", { class: "adm-photo__spinner", "aria-hidden": "true" }) : null,
         ])
       );
     };
-    paint();
+    paint(false);
 
     const input = el("input", { type: "file", accept: "image/*", hidden: true });
     input.addEventListener("change", async (event) => {
       const file = event.target.files?.[0];
       event.target.value = "";
       if (!file) return;
+      paint(true);
       try {
         const data = await uploadImage(file, kind);
         picker.uploadId = data.upload_id || null;
         previewUrl = data.url || null;
-        paint();
+        paint(false);
         toast("Фото загружено", "ok");
       } catch (error) {
+        paint(false);
         toast(errMsg(error), "error");
       }
     });
@@ -487,17 +688,29 @@
       "div",
       { class: "adm-photo-row" },
       box,
-      el("label", { class: "adm-upload" }, el("span", {}, `📷 ${label}`), input)
+      el(
+        "label",
+        { class: "adm-upload" },
+        svgIcon("image", "btn"),
+        el(
+          "span",
+          { class: "adm-upload__text" },
+          el("span", { class: "adm-upload__title" }, label),
+          el("span", { class: "adm-upload__hint" }, hint)
+        ),
+        input
+      )
     );
     return picker;
   }
 
   function infoRow(label, value) {
+    const empty = value === null || value === undefined || value === "";
     return el(
       "div",
-      { class: "adm-info-row" },
+      { class: `adm-info-row${empty ? " is-empty" : ""}` },
       el("span", { class: "adm-info-row__label" }, label),
-      el("span", { class: "adm-info-row__value" }, value === null || value === undefined || value === "" ? "—" : value)
+      el("span", { class: "adm-info-row__value" }, empty ? "—" : value)
     );
   }
 
@@ -552,32 +765,24 @@
     mainEl = el("main", { class: "adm__main", id: "adm-main" });
     tabsEl = el("nav", { class: "adm__tabs", "aria-label": "Разделы админки" });
     toastEl = el("div", { class: "adm__toast", role: "status", "aria-live": "polite" });
-    titleEl = el("div", { class: "adm__title" }, "Админка");
 
-    const back = el(
-      "button",
-      {
-        class: "adm__icon",
-        type: "button",
-        "aria-label": "Закрыть админку",
-        onClick: () => close(),
-      },
-      "←"
+    titleMainEl = el("div", { class: "adm__title", id: "adm-title" }, "Статистика");
+    titleEl = el(
+      "div",
+      { class: "adm__titles" },
+      el("span", { class: "adm__kicker" }, "Админка"),
+      titleMainEl
     );
 
-    const refresh = el(
-      "button",
-      {
-        class: "adm__icon",
-        type: "button",
-        "aria-label": "Обновить",
-        onClick: () =>
-          refreshCurrent().catch((error) => toast(errMsg(error), "error")),
-      },
-      "⟳"
+    const back = iconButton("back", "Закрыть админку", () => close(), "adm__icon--back");
+    refreshEl = iconButton(
+      "refresh",
+      "Обновить",
+      () => refreshCurrent().catch((error) => toast(errMsg(error), "error")),
+      "adm__icon--refresh"
     );
 
-    headEl = el("div", { class: "adm__head" }, back, titleEl, refresh);
+    headEl = el("header", { class: "adm__head" }, back, titleEl, refreshEl);
     layer = el("div", { class: "adm", id: "tatu-admin", hidden: true });
     layer.append(headEl, tabsEl, mainEl, toastEl);
     document.body.append(layer);
@@ -588,27 +793,54 @@
         modalState.resolve(false);
         return;
       }
+      if (formModal) {
+        closeFormModal();
+        return;
+      }
       if (layer && !layer.hidden) close();
     });
+  }
+
+  function tabTitle(tabId) {
+    return (TABS.find((item) => item.id === tabId) || TABS[0]).title;
+  }
+
+  function setHead(title) {
+    if (titleMainEl) titleMainEl.textContent = title || "Админка";
   }
 
   function renderTabs() {
     if (!tabsEl) return;
     tabsEl.replaceChildren(
-      ...TABS.map((tab) =>
-        el(
+      ...TABS.map((tab) => {
+        const active = state.tab === tab.id;
+        return el(
           "button",
           {
             type: "button",
-            class: `adm-tab ${state.tab === tab.id ? "is-active" : ""}`,
+            class: `adm-tab${active ? " is-active" : ""}`,
+            "aria-current": active ? "page" : null,
             onClick: () => {
               go(tab.id);
             },
           },
-          `${tab.icon} ${tab.title}`
-        )
-      )
+          svgIcon(tab.icon, "nav"),
+          el("span", { class: "adm-tab__label" }, tab.title)
+        );
+      })
     );
+    setHead(tabTitle(state.tab));
+    scrollActiveTab();
+  }
+
+  function scrollActiveTab() {
+    if (!tabsEl) return;
+    const active = tabsEl.querySelector(".adm-tab.is-active");
+    if (!active || !tabsEl.clientWidth) return;
+    const box = tabsEl.getBoundingClientRect();
+    const tab = active.getBoundingClientRect();
+    const delta = tab.left - box.left - (box.width - tab.width) / 2;
+    tabsEl.scrollLeft = Math.max(0, tabsEl.scrollLeft + delta);
   }
 
   function close() {
@@ -617,6 +849,7 @@
       modalState.resolve(false);
       modalState = null;
     }
+    closeFormModal(true);
     clearTimeout(toastTimer);
     layer.hidden = true;
     document.body.classList.remove("adm-lock");
@@ -634,25 +867,37 @@
     await open();
   }
 
+  function setRefreshBusy(flag) {
+    if (!refreshEl) return;
+    refreshEl.classList.toggle("is-busy", Boolean(flag));
+    refreshEl.setAttribute("aria-busy", flag ? "true" : "false");
+  }
+
   async function refreshCurrent() {
-    if (state.tab === "artists" && state.portfolioArtist) {
-      await viewPortfolio(state.portfolioArtist);
-      return;
+    setRefreshBusy(true);
+    try {
+      if (state.tab === "artists" && state.portfolioArtist) {
+        await viewPortfolio(state.portfolioArtist);
+        return;
+      }
+      if (state.tab === "artists" && state.artistDaysArtist) {
+        await viewArtistDays(state.artistDaysArtist);
+        return;
+      }
+      await loadTab();
+    } finally {
+      setRefreshBusy(false);
     }
-    if (state.tab === "artists" && state.artistDaysArtist) {
-      await viewArtistDays(state.artistDaysArtist);
-      return;
-    }
-    await loadTab();
   }
 
   function renderNoAccess(message) {
+    setHead("Доступ");
     setMain(
       el(
         "div",
-        { class: "adm-empty" },
+        { class: "adm-empty adm-empty--panel" },
         el("div", { class: "adm-empty__icon" }, "🔒"),
-        el("div", { class: "adm-card__title" }, "Нет доступа"),
+        el("div", { class: "adm-empty__title" }, "Нет доступа"),
         el("p", { class: "adm-hint" }, message || "Этот раздел доступен только администратору."),
         btn("Закрыть", "ghost", () => close(), { block: true })
       )
@@ -670,12 +915,14 @@
     state.styleFormOpen = false;
     state.portfolioArtist = null;
     state.artistDaysArtist = null;
+    closeFormModal(true);
     renderTabs();
     await loadTab();
   }
 
   async function loadTab() {
     const mine = bump();
+    closeFormModal(true);
     setMain(loadingBox());
     try {
       if (state.tab === "overview") return await viewOverview(mine);
@@ -711,45 +958,69 @@
 
     const tilesNode = el(
       "div",
-      { class: "adm-tiles" },
+      { class: "adm-tiles", role: "list" },
       tiles.map(([label, value]) =>
         el(
           "div",
-          { class: "adm-tile" },
-          el("div", { class: "adm-tile__value" }, numberText(value)),
-          el("div", { class: "adm-tile__label" }, label)
+          { class: "adm-tile", role: "listitem" },
+          el("div", { class: "adm-tile__label" }, label),
+          el("div", { class: "adm-tile__value" }, numberText(value))
         )
       )
     );
 
+    const planned = Number(stats.revenue_planned) || 0;
+    const done = Number(stats.revenue_done) || 0;
+    const percent = planned > 0 ? Math.max(0, Math.min(100, Math.round((done / planned) * 100))) : 0;
+    const hasPlan = planned > 0;
+
     const revenue = el(
-      "div",
+      "section",
       { class: "adm-card adm-revenue" },
-      el("div", { class: "adm-card__title" }, "Оборот"),
       el(
         "div",
-        { class: "adm-revenue__row" },
-        el("span", { class: "adm-revenue__label" }, "План"),
-        el("span", { class: "adm-revenue__value" }, moneyText(stats.revenue_planned))
+        { class: "adm-revenue__head" },
+        el("div", { class: "adm-revenue__kicker" }, "Оборот"),
+        hasPlan ? el("div", { class: "adm-revenue__percent" }, `${percent}%`) : null
       ),
+      el("div", { class: "adm-revenue__total" }, moneyText(done)),
       el(
         "div",
-        { class: "adm-revenue__row" },
-        el("span", { class: "adm-revenue__label" }, "Выполнено"),
-        el("span", { class: "adm-revenue__value adm-revenue__value--done" }, moneyText(stats.revenue_done))
+        { class: "adm-revenue__sub" },
+        hasPlan ? `из плана ${moneyText(planned)}` : "план пока не сформирован"
       ),
-      el("p", { class: "adm-hint" }, "План — ожидаемая сумма записей, выполнено — по завершённым сеансам.")
+      hasPlan
+        ? el(
+            "div",
+            {
+              class: "adm-meter",
+              role: "progressbar",
+              "aria-valuemin": "0",
+              "aria-valuemax": "100",
+              "aria-valuenow": String(percent),
+              "aria-label": "Выполнение плана",
+            },
+            el("span", { class: "adm-meter__fill", style: `width:${percent}%` })
+          )
+        : null,
+      el("p", { class: "adm-hint" }, "Выполнено — по завершённым сеансам.")
     );
 
     const rows = STATUS_ORDER.map((key) => [key, Number(byStatus[key] || 0)]);
     for (const [key, value] of Object.entries(byStatus)) {
       if (!STATUS_ORDER.includes(key)) rows.push([key, Number(value || 0)]);
     }
+    const maxCount = rows.reduce((acc, [, count]) => Math.max(acc, count), 0) || 1;
 
     const breakdown = el(
-      "div",
+      "section",
       { class: "adm-card" },
-      el("div", { class: "adm-card__title" }, "Записи по статусам"),
+      el(
+        "div",
+        { class: "adm-card__head" },
+        el("div", { class: "adm-card__title" }, "Записи по статусам"),
+        el("span", { class: "adm-card__meta" }, "нажмите, чтобы открыть")
+      ),
       el(
         "div",
         { class: "adm-statuses" },
@@ -759,19 +1030,28 @@
             {
               class: "adm-status-row",
               type: "button",
+              "aria-label": `${STATUS_TITLES[key] || key}: ${count}`,
               onClick: () => {
                 state.bookingStatus = key;
                 go("bookings");
               },
             },
             el("span", { class: "adm-status-row__label" }, STATUS_TITLES[key] || key),
-            el("span", { class: `adm-status adm-status--${key}` }, String(count))
+            el(
+              "span",
+              { class: "adm-status-row__bar", "aria-hidden": "true" },
+              el("span", {
+                class: `adm-status-row__fill is-${key}`,
+                style: `width:${Math.max(count > 0 ? 4 : 0, Math.round((count / maxCount) * 100))}%`,
+              })
+            ),
+            el("span", { class: "adm-status-row__count" }, numberText(count))
           )
         )
       )
     );
 
-    setMain(section("Статистика"), tilesNode, revenue, breakdown);
+    setMain(tilesNode, revenue, breakdown);
   }
 
   /* ---------------- экран: записи ---------------- */
@@ -787,13 +1067,14 @@
 
     const filters = el(
       "div",
-      { class: "adm-chips" },
+      { class: "adm-chips", "aria-label": "Фильтр по статусу" },
       ["all", ...STATUS_ORDER].map((key) =>
         el(
           "button",
           {
             type: "button",
-            class: `adm-chip ${status === key ? "is-active" : ""}`,
+            class: `adm-chip${status === key ? " is-active" : ""}`,
+            "aria-pressed": status === key ? "true" : "false",
             onClick: () => {
               state.bookingStatus = key;
               loadTab();
@@ -806,14 +1087,11 @@
 
     const list = items.length
       ? el("div", { class: "adm-list" }, items.map((item) => bookingCard(item)))
-      : emptyBox("Записей с таким статусом нет");
+      : emptyBox("Записей с таким статусом нет", "bookings");
 
     setMain(
-      section(
-        "Записи",
-        el("span", { class: "adm-count" }, items.length ? `показано ${items.length}` : "")
-      ),
       filters,
+      toolbar(items.length ? `Показано: ${items.length}` : "Ничего не найдено"),
       list,
       cleanupCard()
     );
@@ -822,26 +1100,20 @@
   function bookingCard(item) {
     const status = String(item.status || "new");
     const phone = String(item.phone || "");
-    const when = `${item.label || item.date || ""}${item.time ? `, ${item.time}` : ""}`;
+    const dateLabel = String(item.label || item.date || "").trim();
+    const when = [dateLabel, item.time ? String(item.time) : ""].filter(Boolean).join(" · ");
+    const tel = phone.replace(/[^\d+]/g, "");
 
     const rows = el(
       "div",
       { class: "adm-booking__rows" },
-      infoRow("Когда", when),
       infoRow("Клиент", item.customer || "—"),
       phone
         ? el(
-            "div",
-            { class: "adm-info-row" },
+            "a",
+            { class: "adm-info-row adm-info-row--phone", href: `tel:${tel}` },
             el("span", { class: "adm-info-row__label" }, "Телефон"),
-            el(
-              "a",
-              {
-                class: "adm-link",
-                href: `tel:${phone.replace(/[^\d+]/g, "")}`,
-              },
-              phone
-            )
+            el("span", { class: "adm-info-row__value adm-link" }, phone)
           )
         : infoRow("Телефон", "—"),
       infoRow("Мастер", item.artist || "—"),
@@ -854,19 +1126,32 @@
         btn(label, "ghost", () => changeBookingStatus(item, next), { small: true })
       );
     }
-    actions.append(btn("Удалить", "danger", () => removeBooking(item), { small: true }));
+    actions.append(
+      btn("Удалить", "danger", () => removeBooking(item), {
+        small: true,
+        class: "adm-actions__end",
+        icon: "trash",
+      })
+    );
 
     return el(
-      "div",
-      { class: "adm-card adm-booking" },
+      "article",
+      { class: `adm-card adm-booking adm-booking--${status}` },
       el(
         "div",
         { class: "adm-booking__head" },
-        el("span", { class: "adm-booking__id" }, `№${item.id}`),
+        el(
+          "div",
+          { class: "adm-booking__ident" },
+          el("span", { class: "adm-booking__id" }, `№${item.id}`),
+          when
+            ? el("span", { class: "adm-booking__when" }, svgIcon("clock", "meta"), when)
+            : null
+        ),
         el(
           "span",
           { class: `adm-status adm-status--${status}` },
-          item.status_label || STATUS_TITLES[status] || status
+          item.status_label || STATUS_SINGLE[status] || status
         )
       ),
       rows,
@@ -903,13 +1188,22 @@
 
   function cleanupCard() {
     return el(
-      "div",
+      "section",
       { class: "adm-card adm-danger" },
-      el("div", { class: "adm-card__title" }, "Очистка записей"),
-      el("p", { class: "adm-hint" }, "Удаляет записи навсегда. Действие необратимо."),
       el(
         "div",
-        { class: "adm-actions" },
+        { class: "adm-danger__head" },
+        el("span", { class: "adm-danger__icon", "aria-hidden": "true" }, svgIcon("trash", "btn")),
+        el(
+          "div",
+          { class: "adm-danger__titles" },
+          el("div", { class: "adm-card__title" }, "Очистка записей"),
+          el("p", { class: "adm-hint" }, "Удаляет записи навсегда. Действие необратимо.")
+        )
+      ),
+      el(
+        "div",
+        { class: "adm-actions adm-actions--danger" },
         btn("Отменённые", "danger", () => purgeBookings("cancelled"), { small: true }),
         btn("Завершённые", "danger", () => purgeBookings("done"), { small: true }),
         btn("Все записи", "danger", () => purgeBookings("all"), { small: true })
@@ -978,27 +1272,19 @@
       )
     );
 
-    const toggle = btn(
-      state.sketchFormOpen ? "Свернуть форму" : "➕ Добавить эскиз",
-      "primary",
-      () => {
-        state.sketchFormOpen = !state.sketchFormOpen;
-        loadTab();
-      },
-      { block: true }
-    );
-
-    const form = state.sketchFormOpen ? sketchCreateForm() : null;
+    const addBtn = btn("Добавить эскиз", "primary", () => openSketchCreate(), {
+      icon: "plus",
+      block: true,
+    });
 
     const list = items.length
       ? el("div", { class: "adm-list" }, items.map((item) => sketchCard(item)))
-      : emptyBox(styleId ? "В этом стиле нет эскизов" : "Эскизов пока нет");
+      : emptyBox(styleId ? "В этом стиле нет эскизов" : "Эскизов пока нет", "sketches");
 
     setMain(
-      section("Эскизы", el("span", { class: "adm-count" }, items.length ? String(items.length) : "")),
+      addBtn,
       chips,
-      toggle,
-      form,
+      toolbar(items.length ? `Эскизов: ${items.length}` : "Список пуст"),
       list
     );
   }
@@ -1009,9 +1295,14 @@
       ? el(
           "div",
           { class: "adm-sketch__thumb" },
-          el("img", { src: item.photo_url, alt: item.title || "" })
+          el("img", { src: item.photo_url, alt: item.title || "", loading: "lazy" })
         )
-      : el("div", { class: "adm-sketch__thumb" }, "нет фото");
+      : el(
+          "div",
+          { class: "adm-sketch__thumb is-empty" },
+          svgIcon("image", "empty"),
+          el("span", {}, "нет фото")
+        );
 
     const badges = el(
       "div",
@@ -1034,12 +1325,11 @@
       "div",
       { class: "adm-sketch__body" },
       el("div", { class: "adm-sketch__title" }, item.title || "Без названия"),
+      el("div", { class: "adm-sketch__price" }, moneyText(item.price)),
       el(
         "div",
-        { class: "adm-hint" },
-        [moneyText(item.price), item.size ? `размер ${item.size}` : null]
-          .filter(Boolean)
-          .join(" · ")
+        { class: "adm-sketch__meta" },
+        item.size ? `размер ${item.size}` : "размер не указан"
       ),
       badges
     );
@@ -1047,28 +1337,53 @@
     const actions = el(
       "div",
       { class: "adm-actions" },
-      btn("Изменить", "ghost", () => viewSketchEdit(item), { small: true }),
+      btn("Изменить", "ghost", () => viewSketchEdit(item), { small: true, icon: "edit" }),
       btn(active ? "Скрыть" : "Показать", "ghost", () => toggleSketch(item), {
         small: true,
+        icon: active ? "eyeOff" : "eye",
       }),
-      btn("Удалить", "danger", () => removeSketch(item), { small: true })
+      btn("Удалить", "danger", () => removeSketch(item), {
+        small: true,
+        class: "adm-actions__end",
+        icon: "trash",
+      })
     );
 
     return el(
-      "div",
-      { class: "adm-card" },
+      "article",
+      { class: `adm-card adm-sketch-card${active ? "" : " is-hidden"}` },
       el("div", { class: "adm-sketch" }, thumb, body),
       actions
     );
   }
 
-  function sketchCreateForm() {
+  function openSketchCreate() {
+    state.sketchFormOpen = true;
+
     if (!state.styles.length) {
-      return el(
-        "div",
-        { class: "adm-card" },
-        el("p", { class: "adm-hint" }, "Сначала добавьте хотя бы один стиль во вкладке «Стили».")
-      );
+      openFormModal({
+        title: "Новый эскиз",
+        body: el(
+          "div",
+          { class: "adm-empty adm-empty--panel" },
+          el("div", { class: "adm-empty__title" }, "Сначала добавьте стиль"),
+          el(
+            "p",
+            { class: "adm-hint" },
+            "Эскиз создаётся внутри стиля. Откройте вкладку «Стили» и добавьте хотя бы один."
+          ),
+          btn(
+            "Перейти к стилям",
+            "primary",
+            () => {
+              closeFormModal();
+              go("styles");
+            },
+            { block: true }
+          )
+        ),
+      });
+      return;
     }
 
     const styleSelect = selectBox(
@@ -1108,27 +1423,29 @@
       { block: true }
     );
 
-    return el(
-      "div",
-      { class: "adm-card" },
-      el("div", { class: "adm-card__title" }, "Новый эскиз"),
-      field("Стиль", styleSelect),
-      field("Название", title),
-      field("Описание", description),
-      field("Размер", size, "До 30 символов, можно «—»"),
-      field("Цена, ₽", price, "Только цифры"),
-      el(
+    openFormModal({
+      title: "Новый эскиз",
+      subtitle: "Превью, стиль и цена",
+      body: el(
         "div",
-        { class: "adm-field" },
-        el("label", { class: "adm-field__label" }, "Фото"),
-        photo.node
+        { class: "adm-form" },
+        el("div", { class: "adm-form__block" }, photo.node),
+        field("Стиль", styleSelect),
+        field("Название", title),
+        field("Описание", description),
+        field("Размер", size, "До 30 символов, можно «—»"),
+        field("Цена, ₽", price, "Только цифры"),
+        submit,
+        btn("Отмена", "ghost", () => closeFormModal(), {
+          block: true,
+          class: "adm-btn--spaced",
+        })
       ),
-      submit
-    );
+    });
   }
 
   function viewSketchEdit(item) {
-    bump();
+    state.sketchFormOpen = true;
     const title = textInput({ value: item.title || "", maxlength: 60 });
     const description = textArea({ value: item.description || "" });
     const size = textInput({ value: item.size || "", maxlength: 30 });
@@ -1164,26 +1481,24 @@
       { block: true }
     );
 
-    setMain(
-      backRow("Эскизы", () => loadTab()),
-      section("Изменить эскиз"),
-      el(
+    openFormModal({
+      title: "Изменить эскиз",
+      subtitle: item.title || "Без названия",
+      body: el(
         "div",
-        { class: "adm-card" },
+        { class: "adm-form" },
+        el("div", { class: "adm-form__block" }, photo.node),
         field("Название", title),
         field("Описание", description),
         field("Размер", size),
         field("Цена, ₽", price),
-        el(
-          "div",
-          { class: "adm-field" },
-          el("label", { class: "adm-field__label" }, "Фото"),
-          photo.node
-        ),
         save,
-        btn("Отмена", "ghost", () => loadTab(), { block: true, class: "adm-btn--spaced" })
-      )
-    );
+        btn("Отмена", "ghost", () => closeFormModal(), {
+          block: true,
+          class: "adm-btn--spaced",
+        })
+      ),
+    });
   }
 
   async function toggleSketch(item) {
@@ -1215,26 +1530,18 @@
     state.styles = Array.isArray(stylesData?.items) ? stylesData.items : [];
     const items = Array.isArray(artistsData?.items) ? artistsData.items : [];
 
-    const toggle = btn(
-      state.artistFormOpen ? "Свернуть форму" : "➕ Добавить мастера",
-      "primary",
-      () => {
-        state.artistFormOpen = !state.artistFormOpen;
-        loadTab();
-      },
-      { block: true }
-    );
-
-    const form = state.artistFormOpen ? artistCreateForm() : null;
+    const toggle = btn("Добавить мастера", "primary", () => openArtistCreate(), {
+      icon: "plus",
+      block: true,
+    });
 
     const list = items.length
       ? el("div", { class: "adm-list" }, items.map((item) => artistCard(item)))
-      : emptyBox("Мастеров пока нет");
+      : emptyBox("Мастеров пока нет", "artists");
 
     setMain(
-      section("Мастера", el("span", { class: "adm-count" }, items.length ? String(items.length) : "")),
       toggle,
-      form,
+      toolbar(items.length ? `Мастеров: ${items.length}` : "Список пуст"),
       list
     );
   }
@@ -1248,35 +1555,58 @@
       ? el(
           "div",
           { class: "adm-artist__photo" },
-          el("img", { src: item.photo_url, alt: item.name || "" })
+          el("img", { src: item.photo_url, alt: item.name || "", loading: "lazy" })
         )
-      : el("div", { class: "adm-artist__photo" }, "нет фото");
+      : el(
+          "div",
+          { class: "adm-artist__photo is-empty" },
+          svgIcon("artists", "empty"),
+          el("span", {}, "нет фото")
+        );
+
+    const styleChips = styles.length
+      ? el(
+          "div",
+          { class: "adm-artist__styles" },
+          styles.map((style) =>
+            el(
+              "span",
+              { class: "adm-chip adm-chip--static" },
+              `${style.emoji || ""} ${style.title || ""}`.trim()
+            )
+          )
+        )
+      : el("div", { class: "adm-artist__styles is-empty" }, "Стили не выбраны");
 
     const body = el(
       "div",
       { class: "adm-artist__body" },
-      el("div", { class: "adm-card__title" }, item.name || "Без имени"),
-      item.comment ? el("p", { class: "adm-hint" }, item.comment) : null,
-      styles.length
-        ? el(
-            "div",
-            { class: "adm-badges" },
-            styles.map((style) =>
-              el(
-                "span",
-                { class: "adm-status adm-status--muted" },
-                `${style.emoji || ""} ${style.title || ""}`.trim()
-              )
-            )
-          )
-        : el("p", { class: "adm-hint" }, "Стили не выбраны"),
       el(
         "div",
-        { class: "adm-badges" },
+        { class: "adm-artist__head" },
+        el("div", { class: "adm-card__title" }, item.name || "Без имени"),
         el(
           "span",
           { class: `adm-status ${active ? "adm-status--confirmed" : "adm-status--muted"}` },
           active ? "активен" : "скрыт"
+        )
+      ),
+      item.comment ? el("p", { class: "adm-artist__comment" }, item.comment) : null,
+      styleChips,
+      el(
+        "div",
+        { class: "adm-artist__works" },
+        el(
+          "span",
+          { class: "adm-stack", "aria-hidden": "true" },
+          el("span", { class: "adm-stack__tile" }),
+          el("span", { class: "adm-stack__tile" }),
+          el("span", { class: "adm-stack__tile" })
+        ),
+        el(
+          "span",
+          { class: "adm-artist__works-text" },
+          portfolioCount ? `${portfolioCount} работ в портфолио` : "Портфолио пусто"
         )
       )
     );
@@ -1285,34 +1615,65 @@
       "div",
       { class: "adm-actions" },
       btn(
-        `🖼 Работы${portfolioCount ? ` (${portfolioCount})` : ""}`,
+        `Работы${portfolioCount ? ` · ${portfolioCount}` : ""}`,
         "ghost",
         () => viewPortfolio({ id: item.id, name: item.name || "Мастер" }),
-        { small: true }
+        { small: true, icon: "works" }
       ),
-      btn("📅 Выходные", "ghost", () => viewArtistDays(item), { small: true }),
-      btn("Изменить", "ghost", () => viewArtistEdit(item), { small: true }),
+      btn("Выходные", "ghost", () => viewArtistDays(item), {
+        small: true,
+        icon: "daysOff",
+      }),
+      btn("Изменить", "ghost", () => viewArtistEdit(item), {
+        small: true,
+        icon: "edit",
+      }),
       btn(active ? "Скрыть" : "Показать", "ghost", () => toggleArtist(item), {
         small: true,
+        icon: active ? "eyeOff" : "eye",
       }),
-      btn("Удалить", "danger", () => removeArtist(item), { small: true })
+      btn("Удалить", "danger", () => removeArtist(item), {
+        small: true,
+        class: "adm-actions__end",
+        icon: "trash",
+      })
     );
 
     return el(
-      "div",
-      { class: "adm-card" },
+      "article",
+      { class: `adm-card adm-artist-card${active ? "" : " is-hidden"}` },
       el("div", { class: "adm-artist" }, photo, body),
       actions
     );
   }
 
-  function artistCreateForm() {
+  function openArtistCreate() {
+    state.artistFormOpen = true;
+
     if (!state.styles.length) {
-      return el(
-        "div",
-        { class: "adm-card" },
-        el("p", { class: "adm-hint" }, "Сначала добавьте стили во вкладке «Стили».")
-      );
+      openFormModal({
+        title: "Новый мастер",
+        body: el(
+          "div",
+          { class: "adm-empty adm-empty--panel" },
+          el("div", { class: "adm-empty__title" }, "Сначала добавьте стили"),
+          el(
+            "p",
+            { class: "adm-hint" },
+            "У мастера должны быть хотя бы один стиль. Откройте вкладку «Стили» и добавьте их."
+          ),
+          btn(
+            "Перейти к стилям",
+            "primary",
+            () => {
+              closeFormModal();
+              go("styles");
+            },
+            { block: true }
+          )
+        ),
+      });
+      return;
     }
 
     const name = textInput({ placeholder: "Имя мастера", maxlength: 60 });
@@ -1342,25 +1703,27 @@
       { block: true }
     );
 
-    return el(
-      "div",
-      { class: "adm-card" },
-      el("div", { class: "adm-card__title" }, "Новый мастер"),
-      field("Имя", name),
-      field("Комментарий", comment),
-      el(
+    openFormModal({
+      title: "Новый мастер",
+      subtitle: "Фото, стили и описание",
+      body: el(
         "div",
-        { class: "adm-field" },
-        el("label", { class: "adm-field__label" }, "Фото"),
-        photo.node
+        { class: "adm-form" },
+        el("div", { class: "adm-form__block" }, photo.node),
+        field("Имя", name),
+        field("Комментарий", comment),
+        field("Стили", checks.node),
+        submit,
+        btn("Отмена", "ghost", () => closeFormModal(), {
+          block: true,
+          class: "adm-btn--spaced",
+        })
       ),
-      field("Стили", checks.node),
-      submit
-    );
+    });
   }
 
   function viewArtistEdit(item) {
-    bump();
+    state.artistFormOpen = true;
     const styles = Array.isArray(item.styles) ? item.styles : [];
     const selectedIds = styles.map((style) => Number(style.id));
 
@@ -1394,25 +1757,23 @@
       { block: true }
     );
 
-    setMain(
-      backRow("Мастера", () => loadTab()),
-      section("Изменить мастера"),
-      el(
+    openFormModal({
+      title: "Изменить мастера",
+      subtitle: item.name || "Без имени",
+      body: el(
         "div",
-        { class: "adm-card" },
+        { class: "adm-form" },
+        el("div", { class: "adm-form__block" }, photo.node),
         field("Имя", name),
         field("Комментарий", comment),
-        el(
-          "div",
-          { class: "adm-field" },
-          el("label", { class: "adm-field__label" }, "Фото"),
-          photo.node
-        ),
         field("Стили", checks.node),
         save,
-        btn("Отмена", "ghost", () => loadTab(), { block: true, class: "adm-btn--spaced" })
-      )
-    );
+        btn("Отмена", "ghost", () => closeFormModal(), {
+          block: true,
+          class: "adm-btn--spaced",
+        })
+      ),
+    });
   }
 
   async function toggleArtist(item) {
@@ -1436,12 +1797,14 @@
 
   async function viewPortfolio(artist) {
     state.portfolioArtist = artist;
+    setHead("Работы");
     const mine = bump();
+    const back = () => {
+      state.portfolioArtist = null;
+      loadTab();
+    };
     setMain(
-      backRow("Мастера", () => {
-        state.portfolioArtist = null;
-        loadTab();
-      }),
+      backRow("Мастера", back),
       section(`Работы · ${artist.name || ""}`),
       loadingBox("Загружаю работы…")
     );
@@ -1452,10 +1815,7 @@
     } catch (error) {
       if (!isCurrent(mine)) return;
       setMain(
-        backRow("Мастера", () => {
-          state.portfolioArtist = null;
-          loadTab();
-        }),
+        backRow("Мастера", back),
         section(`Работы · ${artist.name || ""}`),
         errorPanel(error, () => viewPortfolio(artist))
       );
@@ -1484,6 +1844,10 @@
 
   function renderPortfolio(artist, data) {
     const items = Array.isArray(data?.items) ? data.items : [];
+    const back = () => {
+      state.portfolioArtist = null;
+      loadTab();
+    };
 
     const grid = items.length
       ? el(
@@ -1495,7 +1859,7 @@
               "div",
               { class: "adm-portfolio__item" },
               item.photo_url
-                ? el("img", { src: item.photo_url, alt: caption || "Работа" })
+                ? el("img", { src: item.photo_url, alt: caption || "Работа", loading: "lazy" })
                 : el("div", { class: "adm-portfolio__empty" }, "нет фото"),
               caption ? el("div", { class: "adm-portfolio__caption" }, caption) : null,
               el(
@@ -1510,26 +1874,28 @@
                     );
                   },
                 },
-                "✕"
+                svgIcon("close", "btn")
               )
             );
           })
         )
-      : emptyBox("Работ пока нет");
+      : emptyBox("Работ пока нет", "works");
 
     setMain(
-      backRow("Мастера", () => {
-        state.portfolioArtist = null;
-        loadTab();
-      }),
-      section(`Работы · ${artist.name || ""}`),
-      el(
-        "div",
-        { class: "adm-card" },
-        el("div", { class: "adm-card__title" }, "Добавить работу"),
-        portfolioAddForm(artist)
+      backRow("Мастера", back),
+      section(
+        `Работы · ${artist.name || ""}`,
+        el("span", { class: "adm-count" }, items.length ? String(items.length) : "")
       ),
-      grid
+      grid,
+      el(
+        "section",
+        { class: "adm-card adm-addwork" },
+        el("div", { class: "adm-card__head" },
+          el("div", { class: "adm-card__title" }, "Добавить работу")
+        ),
+        portfolioAddForm(artist)
+      )
     );
   }
 
@@ -1586,6 +1952,7 @@
   async function viewArtistDays(artist, keepScroll) {
     const current = { id: artist.id, name: artist.name || "Мастер", is_active: artist.is_active !== false };
     state.artistDaysArtist = current;
+    setHead("Выходные");
 
     const back = () => {
       state.artistDaysArtist = null;
@@ -1632,44 +1999,60 @@
             const off = Boolean(day.off);
             const label = day.label || day.date;
             return el(
-              "div",
+              "section",
               { class: `adm-card adm-dayoff${off ? " is-off" : ""}` },
               el(
                 "div",
                 { class: "adm-dayoff__main" },
-                el("div", { class: "adm-card__title" }, label),
-                el("div", { class: "adm-hint adm-dayoff__state" }, off ? "выходной" : "работает")
+                el("div", { class: "adm-dayoff__date" }, label),
+                el(
+                  "div",
+                  { class: "adm-dayoff__state" },
+                  el("span", {
+                    class: `adm-dot${off ? " is-off" : " is-on"}`,
+                    "aria-hidden": "true",
+                  }),
+                  off ? "выходной" : "рабочий день"
+                )
               ),
               el(
                 "div",
-                { class: "adm-seg" },
+                { class: "adm-seg", role: "group", "aria-label": `Статус ${label}` },
                 btn("Работает", "ghost", () => setArtistDayOff(artist, day, false), {
                   small: true,
                   class: `adm-seg__btn is-work${off ? "" : " is-active"}`,
+                  ariaLabel: `${label}: работает`,
                 }),
                 btn("Выходной", "ghost", () => setArtistDayOff(artist, day, true), {
                   small: true,
                   class: `adm-seg__btn is-off${off ? " is-active" : ""}`,
+                  ariaLabel: `${label}: выходной`,
                 })
               )
             );
           })
         )
-      : emptyBox("Ближайших дней нет");
+      : emptyBox("Ближайших дней нет", "daysOff");
 
     setMain(
       backRow("Мастера", back),
       section(`Выходные · ${artist.name || ""}`),
       el(
-        "p",
-        { class: "adm-hint" },
-        "Выходной убирает мастера из записи на этот день. Настройки применяются сразу."
+        "div",
+        { class: "adm-note" },
+        el("span", { class: "adm-note__icon", "aria-hidden": "true" }, svgIcon("clock", "btn")),
+        el(
+          "p",
+          {},
+          "Выходной убирает мастера из записи на этот день. Изменения применяются сразу."
+        )
       ),
       artist.is_active === false
         ? el(
-            "p",
-            { class: "adm-hint adm-dayoff__warning" },
-            "Мастер скрыт — выходные всё равно можно настроить."
+            "div",
+            { class: "adm-note adm-note--warn" },
+            el("span", { class: "adm-note__icon", "aria-hidden": "true" }, svgIcon("eyeOff", "btn")),
+            el("p", {}, "Мастер скрыт — выходные всё равно можно настроить.")
           )
         : null,
       list
@@ -1700,25 +2083,18 @@
     const items = Array.isArray(data?.items) ? data.items : [];
     state.styles = items;
 
-    const toggle = btn(
-      state.styleFormOpen ? "Свернуть форму" : "➕ Добавить стиль",
-      "primary",
-      () => {
-        state.styleFormOpen = !state.styleFormOpen;
-        loadTab();
-      },
-      { block: true }
-    );
+    const addBtn = btn("Добавить стиль", "primary", () => openStyleCreate(), {
+      icon: "plus",
+      block: true,
+    });
 
-    const form = state.styleFormOpen ? styleCreateForm() : null;
     const list = items.length
       ? el("div", { class: "adm-list" }, items.map((item) => styleCard(item)))
-      : emptyBox("Стилей пока нет");
+      : emptyBox("Стилей пока нет", "styles");
 
     setMain(
-      section("Стили", el("span", { class: "adm-count" }, items.length ? String(items.length) : "")),
-      toggle,
-      form,
+      addBtn,
+      toolbar(items.length ? `Стилей: ${items.length}` : "Список пуст"),
       list
     );
   }
@@ -1727,26 +2103,26 @@
     const active = item.is_active !== false;
 
     return el(
-      "div",
-      { class: "adm-card" },
+      "article",
+      { class: `adm-card adm-style-card${active ? "" : " is-hidden"}` },
       el(
         "div",
         { class: "adm-style" },
-        el("div", { class: "adm-style__emoji" }, item.emoji || "🏷"),
+        el("div", { class: "adm-style__emoji", "aria-hidden": "true" }, item.emoji || "🏷"),
         el(
           "div",
           { class: "adm-style__body" },
-          el("div", { class: "adm-card__title" }, item.title || "Без названия"),
-          item.description ? el("p", { class: "adm-hint" }, item.description) : null,
           el(
             "div",
-            { class: "adm-badges" },
+            { class: "adm-style__head" },
+            el("div", { class: "adm-card__title" }, item.title || "Без названия"),
             el(
               "span",
               { class: `adm-status ${active ? "adm-status--confirmed" : "adm-status--muted"}` },
               active ? "активен" : "скрыт"
             )
-          )
+          ),
+          item.description ? el("p", { class: "adm-style__desc" }, item.description) : null
         )
       ),
       el(
@@ -1754,13 +2130,19 @@
         { class: "adm-actions" },
         btn(active ? "Скрыть" : "Показать", "ghost", () => toggleStyle(item), {
           small: true,
+          icon: active ? "eyeOff" : "eye",
         }),
-        btn("Удалить", "danger", () => removeStyle(item), { small: true })
+        btn("Удалить", "danger", () => removeStyle(item), {
+          small: true,
+          class: "adm-actions__end",
+          icon: "trash",
+        })
       )
     );
   }
 
-  function styleCreateForm() {
+  function openStyleCreate() {
+    state.styleFormOpen = true;
     const title = textInput({ placeholder: "Олдскул", maxlength: 60 });
     const emoji = textInput({ placeholder: "🔥", maxlength: 4 });
     const description = textArea({ placeholder: "Короткое описание стиля (необязательно)" });
@@ -1786,15 +2168,22 @@
       { block: true }
     );
 
-    return el(
-      "div",
-      { class: "adm-card" },
-      el("div", { class: "adm-card__title" }, "Новый стиль"),
-      field("Название", title),
-      field("Эмодзи", emoji, "Например 🔥 или 🐉"),
-      field("Описание", description),
-      submit
-    );
+    openFormModal({
+      title: "Новый стиль",
+      subtitle: "Эмодзи и короткое описание",
+      body: el(
+        "div",
+        { class: "adm-form" },
+        field("Название", title),
+        field("Эмодзи", emoji, "Например 🔥 или 🐉"),
+        field("Описание", description),
+        submit,
+        btn("Отмена", "ghost", () => closeFormModal(), {
+          block: true,
+          class: "adm-btn--spaced",
+        })
+      ),
+    });
   }
 
   async function toggleStyle(item) {
@@ -1824,7 +2213,7 @@
     const slots = Array.isArray(data?.slots) ? data.slots : [];
 
     if (!days.length) {
-      setMain(section("График"), emptyBox("Расписание пока не настроено"));
+      setMain(emptyBox("Расписание пока не настроено", "schedule"));
       return;
     }
 
@@ -1834,12 +2223,41 @@
       days[0];
     state.scheduleDate = selected?.date || null;
 
+    const closedDays = days.filter((day) => day.closed).length;
+    const closedHours = days.reduce((sum, day) => {
+      const blocked = blockedSet(day);
+      return sum + (Number(day.blocked_count ?? (blocked ? blocked.size : 0)) || 0);
+    }, 0);
+
+    const summary = el(
+      "div",
+      { class: "adm-summary" },
+      el(
+        "div",
+        { class: "adm-summary__item" },
+        el("span", { class: "adm-summary__value" }, numberText(closedDays)),
+        el("span", { class: "adm-summary__label" }, "закрытых дней")
+      ),
+      el(
+        "div",
+        { class: "adm-summary__item" },
+        el("span", { class: "adm-summary__value" }, numberText(closedHours)),
+        el("span", { class: "adm-summary__label" }, "закрыто часов")
+      ),
+      el(
+        "div",
+        { class: "adm-summary__item" },
+        el("span", { class: "adm-summary__value" }, numberText(days.length)),
+        el("span", { class: "adm-summary__label" }, "дней впереди")
+      )
+    );
+
     const blocks = days.map((day) =>
       dayBlock(day, Boolean(selected) && day.date === selected.date, slots)
     );
 
     setMain(
-      section("График"),
+      summary,
       el("p", { class: "adm-hint" }, "Нажмите на день, чтобы настроить его часы."),
       el("div", { class: "adm-days" }, blocks)
     );
@@ -1856,7 +2274,7 @@
     const row = el(
       "div",
       {
-        class: `adm-day ${active ? "is-active" : ""}`,
+        class: `adm-day${active ? " is-active" : ""}${day.closed ? " is-closed" : ""}`,
         role: "button",
         tabindex: "0",
         "aria-expanded": active ? "true" : "false",
@@ -1872,25 +2290,35 @@
           selectDay(day);
         },
       },
+      el("span", { class: "adm-day__marker", "aria-hidden": "true" }),
       el(
         "div",
         { class: "adm-day__main" },
         el("div", { class: "adm-day__label" }, day.label || day.date),
-        el("div", { class: "adm-day__meta" }, meta)
+        el(
+          "div",
+          { class: "adm-day__meta" },
+          svgIcon("clock", "meta"),
+          el("span", {}, meta)
+        )
       ),
       el(
-        "span",
-        { class: `adm-status ${day.closed ? "adm-status--declined" : "adm-status--confirmed"}` },
-        day.closed ? "закрыт" : "открыт"
-      ),
-      btn(
-        day.closed ? "Открыть" : "Закрыть",
-        "ghost",
-        (event) => {
-          event.stopPropagation();
-          toggleDay(day);
-        },
-        { small: true }
+        "div",
+        { class: "adm-day__side" },
+        el(
+          "span",
+          { class: `adm-status ${day.closed ? "adm-status--declined" : "adm-status--confirmed"}` },
+          day.closed ? "закрыт" : "открыт"
+        ),
+        btn(
+          day.closed ? "Открыть" : "Закрыть",
+          "ghost",
+          (event) => {
+            event.stopPropagation();
+            toggleDay(day);
+          },
+          { small: true }
+        )
       )
     );
 
@@ -1932,7 +2360,7 @@
   }
 
   function slotGrid(day, slots) {
-    if (!slots.length) return emptyBox("Часы не настроены");
+    if (!slots.length) return emptyBox("Часы не настроены", "schedule");
 
     const blocked = blockedSet(day);
 
@@ -1944,18 +2372,24 @@
         const isBlocked = blocked ? blocked.has(label) : null;
         return el(
           "div",
-          { class: "adm-slot" },
+          {
+            class: `adm-slot${
+              isBlocked === true ? " is-blocked" : isBlocked === false ? " is-free" : ""
+            }`,
+          },
           el("span", { class: "adm-slot__time" }, label),
           el(
             "div",
-            { class: "adm-slot__btns" },
+            { class: "adm-slot__btns", role: "group", "aria-label": `Час ${label}` },
             btn("Свободно", "ghost", () => setSlot(day, label, false), {
               small: true,
               class: `adm-slot__btn is-free${isBlocked === false ? " is-active" : ""}`,
+              ariaLabel: `${label}: свободно`,
             }),
             btn("Закрыто", "ghost", () => setSlot(day, label, true), {
               small: true,
               class: `adm-slot__btn is-block${isBlocked === true ? " is-active" : ""}`,
+              ariaLabel: `${label}: закрыто`,
             })
           )
         );
@@ -2037,7 +2471,6 @@
     state.scheduleDate = null;
 
     renderTabs();
-    if (titleEl) titleEl.textContent = "Админка";
 
     const mine = bump();
     setMain(loadingBox("Проверяю доступ…"));

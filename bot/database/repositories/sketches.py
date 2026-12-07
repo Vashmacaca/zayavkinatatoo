@@ -92,6 +92,17 @@ class SketchRepository:
             "UPDATE sketches SET status = ? WHERE id = ?", (status, sketch_id)
         )
 
+    async def book_if_available(self, sketch_id: int) -> bool:
+        """Атомарно бронирует эскиз. False — если его уже забрали."""
+        cur = await self.db.execute(
+            "UPDATE sketches SET status = 'booked' "
+            "WHERE id = ? AND status = 'available'",
+            (sketch_id,),
+        )
+        changed = cur.rowcount
+        await cur.close()
+        return bool(changed)
+
     async def set_active(self, sketch_id: int, active: bool) -> None:
         await self.db.execute(
             "UPDATE sketches SET is_active = ? WHERE id = ?",

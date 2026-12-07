@@ -6,11 +6,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 import aiosqlite
+
+logger = logging.getLogger(__name__)
 
 
 class Database:
@@ -18,6 +22,7 @@ class Database:
         self.path = Path(path)
         self._conn: aiosqlite.Connection | None = None
         self._in_tx = False
+        self._tx_lock = asyncio.Lock()
 
     # ---------- жизненный цикл ----------
 
@@ -65,6 +70,81 @@ class Database:
         if "photo_id" not in artist_columns:
             await self.conn.execute("ALTER TABLE artists ADD COLUMN photo_id TEXT")
             await self.conn.commit()
+
+        await self._ensure_slot_uniqueness()
+
+    async def _ensure_slot_uniqueness(self) -> None:
+        """Убирает старые дубли записей и включает уникальность слотов.
+
+        Такие дубли могли появиться, пока проверка «слот свободен» и вставка
+        записи выполнялись не атомарно. Оставляем самую раннюю запись,
+        остальные помечаем отклонёнными (клиент увидит это в «Мои записи»).
+        """
+        duplicates = await self.fetch_all(
+            """
+            SELECT artist_id, date, time, GROUP_CONCAT(id) AS ids
+            FROM bookings
+            WHERE status IN ('new', 'confirmed')
+            GROUP BY artist_id, date, time
+            HAVING COUNT(*) > 1
+            """
+        )
+
+        for row in duplicates:
+            ids = sorted(
+                int(chunk)
+                for chunk in str(row["ids"]).split(",")
+                if chunk.strip().isdigit()
+            )
+            extra = ids[1:]
+            for booking_id in extra:
+                sketch_row = await self.fetch_one(
+                    "SELECT sketch_id FROM bookings WHERE id = ?", (booking_id,)
+                )
+                await self.conn.execute(
+                    "UPDATE bookings SET status = 'declined', "
+                    "updated_at = datetime('now') WHERE id = ?",
+                    (booking_id,),
+                )
+                # Эскиз отклонённой записи снова в продажу, если он больше нигде
+                # не забронирован.
+                sketch_id = sketch_row["sketch_id"] if sketch_row else None
+                if sketch_id:
+                    busy = await self.scalar(
+                        "SELECT COUNT(*) FROM bookings "
+                        "WHERE sketch_id = ? AND status IN ('new', 'confirmed')",
+                        (sketch_id,),
+                    )
+                    if not int(busy):
+                        await self.conn.execute(
+                            "UPDATE sketches SET status = 'available' "
+                            "WHERE id = ? AND status = 'booked'",
+                            (sketch_id,),
+                        )
+
+            logger.warning(
+                "Дубль записи %s %s (мастер %s): оставлена №%s, отклонены %s",
+                row["date"],
+                row["time"],
+                row["artist_id"],
+                ids[0],
+                extra,
+            )
+
+        if duplicates:
+            await self.conn.commit()
+
+        await self.conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_booking_unique_artist_slot "
+            "ON bookings(artist_id, date, time) "
+            "WHERE status IN ('new', 'confirmed') AND artist_id IS NOT NULL"
+        )
+        await self.conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_booking_unique_global_slot "
+            "ON bookings(date, time) "
+            "WHERE status IN ('new', 'confirmed') AND artist_id IS NULL"
+        )
+        await self.conn.commit()
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -123,13 +203,20 @@ class Database:
 
     @asynccontextmanager
     async def transaction(self):
-        self._in_tx = True
-        await self.conn.execute("BEGIN")
-        try:
-            yield self
-            await self.conn.commit()
-        except Exception:
-            await self.conn.rollback()
-            raise
-        finally:
-            self._in_tx = False
+        """Транзакция с блокировкой.
+
+        Блокировка не даёт двум корутинам войти в транзакцию одновременно:
+        иначе проверка «слот свободен» и вставка записи могли бы перемешаться.
+        BEGIN IMMEDIATE сразу берёт блокировку записи в SQLite.
+        """
+        async with self._tx_lock:
+            self._in_tx = True
+            await self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield self
+                await self.conn.commit()
+            except Exception:
+                await self.conn.rollback()
+                raise
+            finally:
+                self._in_tx = False

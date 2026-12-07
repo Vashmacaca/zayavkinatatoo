@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import datetime
 
 from bot.database.db import Database
@@ -179,21 +181,39 @@ class BookingService:
         elif not form.get("custom_photo_id") and not form.get("comment"):
             raise BookingError("Опишите идею или прикрепите референс.")
 
-        async with self.db.transaction():
-            booking_id = await self.bookings.create(
-                user_id=user_id,
-                sketch_id=int(sketch_id) if sketch_id else None,
-                artist_id=artist_id,
-                is_custom=bool(form.get("is_custom")),
-                custom_photo_id=form.get("custom_photo_id"),
-                customer_name=form["customer_name"],
-                phone=form["phone"],
-                date=date,
-                time=time,
-                comment=form.get("comment"),
-            )
-            if sketch_id:
-                await self.sketches.set_status(int(sketch_id), "booked")
+        # Всё, что ниже, выполняется атомарно: повторная проверка слота внутри
+        # транзакции + условная бронь эскиза + уникальный индекс в БД не дают
+        # двум клиентам занять одно и то же время у одного мастера.
+        try:
+            async with self.db.transaction():
+                if await self.bookings.slot_busy(date, time, artist_id):
+                    raise BookingError(
+                        "Это время только что заняли. Выберите другой слот."
+                    )
+
+                if sketch_id and not await self.sketches.book_if_available(
+                    int(sketch_id)
+                ):
+                    raise BookingError(
+                        "Эскиз уже забронирован. Выберите другой или загрузите свою идею."
+                    )
+
+                booking_id = await self.bookings.create(
+                    user_id=user_id,
+                    sketch_id=int(sketch_id) if sketch_id else None,
+                    artist_id=artist_id,
+                    is_custom=bool(form.get("is_custom")),
+                    custom_photo_id=form.get("custom_photo_id"),
+                    customer_name=form["customer_name"],
+                    phone=form["phone"],
+                    date=date,
+                    time=time,
+                    comment=form.get("comment"),
+                )
+        except sqlite3.IntegrityError:
+            raise BookingError(
+                "Это время только что заняли. Выберите другой слот."
+            ) from None
 
         return booking_id
 

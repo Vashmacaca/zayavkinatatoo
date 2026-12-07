@@ -19,6 +19,10 @@ Write-Host "== smoke tests ==" -ForegroundColor Cyan
 python tests\smoke_test.py
 if ($LASTEXITCODE -ne 0) { $failed++ }
 
+Write-Host "== race tests ==" -ForegroundColor Cyan
+python tests\race_test.py
+if ($LASTEXITCODE -ne 0) { $failed++ }
+
 Write-Host "== JS syntax ==" -ForegroundColor Cyan
 foreach ($file in @("webapp\app.js", "webapp\admin.js")) {
     node --check $file

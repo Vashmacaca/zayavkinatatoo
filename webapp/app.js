@@ -1198,60 +1198,151 @@
       return;
     }
 
-    const index = Math.max(0, Math.min(S.artistIndex, masters.length - 1));
+    let index = Math.max(0, Math.min(S.artistIndex, masters.length - 1));
     S.artistIndex = index;
-    const artist = masters[index];
-    const chosen = S.draft.artistId === artist.id;
 
-    const photoNode = artist.photo_url
-      ? photo(artist.photo_url, {
-          class: "master__photo",
-          alt: artist.name,
-          loading: "eager",
-        })
-      : el(
-          "div",
-          { class: "master__photo master__photo--empty" },
-          el("span", {}, "фото скоро появится")
-        );
-
-    const styles = artistStyles(artist);
-    const stylesRow = styles.length
-      ? el(
-          "div",
-          { class: "chips master__styles" },
-          styles.map((style) => {
-            const emoji = S.styles.find((item) => item.id === style.id)?.emoji || "";
-            return el(
-              "span",
-              { class: "chip chip--static" },
-              `${emoji} ${style.title || ""}`.trim()
-            );
-          })
-        )
-      : null;
+    // Карточка мастера живёт на одном экране: свайп меняет только её содержимое.
+    const cardHost = el("div", { class: "master" });
+    const animHost = el("div", { class: "master__anim" }, cardHost);
+    const counter = el("span", { class: "pager__counter", "aria-live": "polite" }, "");
 
     const dots =
       masters.length > 1
         ? el(
             "div",
-            { class: "pager__dots", role: "group", "aria-label": "Выбор мастера" },
-            masters.map((item, itemIndex) =>
-              el("button", {
-                class: `pager__dot ${itemIndex === index ? "is-active" : ""}`,
-                type: "button",
-                "aria-label": `Мастер ${itemIndex + 1} из ${masters.length}: ${item.name}`,
-                "aria-current": itemIndex === index ? "true" : "false",
-                onClick: () => {
-                  if (itemIndex === index) return;
-                  haptic("light");
-                  S.artistIndex = itemIndex;
-                  renderBooking();
-                },
-              })
-            )
+            { class: "pager__dots", "aria-hidden": "true" },
+            masters.map(() => el("span", { class: "pager__dot" }))
           )
         : null;
+
+    const worksBtn = btn("Работы", "ghost", () => openPortfolio(masters[index]), {
+      class: "master__works",
+    });
+    const actionBtn = btn("Выбрать этого мастера", "primary", () =>
+      chooseMaster(masters[index])
+    );
+
+    function stylesRowFor(artist) {
+      const styles = artistStyles(artist);
+      if (!styles.length) return null;
+      return el(
+        "div",
+        { class: "chips master__styles" },
+        styles.map((style) => {
+          const emoji = S.styles.find((item) => item.id === style.id)?.emoji || "";
+          return el(
+            "span",
+            { class: "chip chip--static" },
+            `${emoji} ${style.title || ""}`.trim()
+          );
+        })
+      );
+    }
+
+    function paintMaster(direction) {
+      const artist = masters[index];
+      const chosen = S.draft.artistId === artist.id;
+
+      const photoNode = artist.photo_url
+        ? photo(artist.photo_url, {
+            class: "master__photo",
+            alt: artist.name,
+            loading: "eager",
+          })
+        : el(
+            "div",
+            { class: "master__photo master__photo--empty" },
+            el("span", {}, "фото скоро появится")
+          );
+
+      cardHost.replaceChildren(
+        el("div", { class: "master__media" }, photoNode),
+        el(
+          "div",
+          { class: "master__body" },
+          el(
+            "div",
+            { class: "master__head" },
+            el("div", { class: "master__name" }, artist.name),
+            chosen ? el("span", { class: "master__chosen" }, "✓ Выбран") : null
+          ),
+          artist.comment ? el("div", { class: "master__comment" }, artist.comment) : null,
+          stylesRowFor(artist)
+        )
+      );
+
+      counter.textContent = `${index + 1} / ${masters.length}`;
+      if (dots) {
+        [...dots.children].forEach((dot, dotIndex) => {
+          dot.classList.toggle("is-active", dotIndex === index);
+        });
+      }
+      actionBtn.textContent = chosen ? "Продолжить" : "Выбрать этого мастера";
+
+      // Перезапускаем анимацию появления с нужной стороны.
+      animHost.classList.remove("master__anim--next", "master__anim--prev");
+      if (direction) {
+        void animHost.offsetWidth;
+        animHost.classList.add(direction > 0 ? "master__anim--next" : "master__anim--prev");
+      }
+    }
+
+    function go(delta) {
+      const next = index + delta;
+      if (next < 0 || next >= masters.length) return false;
+      index = next;
+      S.artistIndex = index;
+      haptic("light");
+      paintMaster(delta);
+      return true;
+    }
+
+    let startX = 0;
+    let startY = 0;
+    let pointerId = null;
+    let dragDx = 0;
+
+    const carousel = el("div", { class: "carousel" }, animHost);
+
+    carousel.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      pointerId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+      dragDx = 0;
+      carousel.classList.add("is-dragging");
+      try {
+        carousel.setPointerCapture(event.pointerId);
+      } catch (error) {
+        /* не критично */
+      }
+    });
+
+    carousel.addEventListener("pointermove", (event) => {
+      if (pointerId === null || event.pointerId !== pointerId) return;
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      if (Math.abs(dx) <= Math.abs(dy)) return;
+      dragDx = dx;
+      const limit = Math.max(-110, Math.min(110, dx));
+      animHost.style.transform = `translateX(${limit}px)`;
+    });
+
+    function finishSwipe(event) {
+      if (pointerId === null || event.pointerId !== pointerId) return;
+      const dragged = dragDx;
+      pointerId = null;
+      dragDx = 0;
+      carousel.classList.remove("is-dragging");
+      animHost.style.transform = "";
+      const dy = Math.abs(event.clientY - startY);
+      if (Math.abs(dragged) > 56 && Math.abs(dragged) > dy * 1.2) {
+        go(dragged < 0 ? 1 : -1);
+      }
+    }
+
+    carousel.addEventListener("pointerup", finishSwipe);
+    carousel.addEventListener("pointercancel", finishSwipe);
 
     mount(
       bookingHeader("Мастер"),
@@ -1270,67 +1361,17 @@
       ),
       el(
         "div",
-        { class: "carousel" },
-        el(
-          "div",
-          { class: "carousel__track" },
-          el(
-            "div",
-            { class: "master" },
-            el("div", { class: "master__media" }, photoNode),
-            el(
-              "div",
-              { class: "master__body" },
-              el(
-                "div",
-                { class: "master__head" },
-                el("div", { class: "master__name" }, artist.name),
-                chosen ? el("span", { class: "master__chosen" }, "✓ Выбран") : null
-              ),
-              artist.comment ? el("div", { class: "master__comment" }, artist.comment) : null,
-              stylesRow
-            )
-          )
-        ),
-        el(
-          "div",
-          { class: "pager" },
-          el(
-            "button",
-            {
-              class: "pager__btn",
-              type: "button",
-              "aria-label": "Предыдущий мастер",
-              disabled: index === 0,
-              onClick: () => {
-                S.artistIndex = Math.max(0, index - 1);
-                renderBooking();
-              },
-            },
-            "←"
-          ),
-          el("span", { class: "pager__counter" }, `${index + 1} / ${masters.length}`),
-          el(
-            "button",
-            {
-              class: "pager__btn",
-              type: "button",
-              "aria-label": "Следующий мастер",
-              disabled: index >= masters.length - 1,
-              onClick: () => {
-                S.artistIndex = Math.min(masters.length - 1, index + 1);
-                renderBooking();
-              },
-            },
-            "→"
-          )
-        ),
+        { class: "master-stage" },
+        carousel,
+        el("div", { class: "pager pager--single" }, counter),
         dots
       ),
-      btn("Работы", "ghost", () => openPortfolio(artist), { class: "master__works" }),
+      worksBtn,
       el("div", { class: "hr" }),
-      cta(btn(chosen ? "Продолжить" : "Выбрать этого мастера", "primary", () => chooseMaster(artist)))
+      cta(actionBtn)
     );
+
+    paintMaster(0);
   }
 
   /** Подписи-заглушки не считаем подписью: пустая строка или «без имени»/«без названия» → фото без текста. */

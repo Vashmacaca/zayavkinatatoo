@@ -1377,3 +1377,75 @@ body.has-cta .toast {
     animation: none;
   }
 }
+
+/* ================= мастер: смена профиля на месте (свайп) ================= */
+
+.carousel {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.master-stage {
+  display: grid;
+  gap: var(--space-3, 12px);
+  min-width: 0;
+}
+
+.master__anim {
+  min-width: 0;
+  will-change: transform, opacity;
+}
+
+.master__anim--next {
+  animation: master-in-next var(--motion-base, 200ms) var(--ease-out, ease-out);
+}
+
+.master__anim--prev {
+  animation: master-in-prev var(--motion-base, 200ms) var(--ease-out, ease-out);
+}
+
+.carousel.is-dragging {
+  cursor: grabbing;
+}
+
+.carousel.is-dragging .master__anim {
+  animation: none;
+}
+
+.pager--single {
+  justify-content: center;
+}
+
+.pager__dots[aria-hidden="true"] .pager__dot {
+  cursor: default;
+}
+
+@keyframes master-in-next {
+  from {
+    opacity: 0.2;
+    transform: translateX(26px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes master-in-prev {
+  from {
+    opacity: 0.2;
+    transform: translateX(-26px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .master__anim--next,
+  .master__anim--prev {
+    animation: none;
+  }
+}

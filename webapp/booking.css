@@ -68,11 +68,9 @@
   opacity: 1;
 }
 
-/* Фото приглушены: grayscale + контраст, как в арт-дирекшене. */
 .sketch__photo,
 .sheet__photo,
 .master__photo {
-  filter: grayscale(0.85) contrast(1.06) brightness(0.86);
   transition: opacity var(--motion-slow) var(--ease-out),
     filter var(--motion-slow) var(--ease-out),
     transform var(--motion-slow) var(--ease-out);
@@ -529,7 +527,6 @@ body.has-cta .toast {
 /* эскиз закончился: фото приглушено; карточка открывается, записи нет */
 .sketch--soldout .sketch__photo {
   opacity: 0.45;
-  filter: grayscale(1) contrast(0.9) brightness(0.72);
 }
 
 /* выбранная карточка: красная рамка + красная подложка (без внутреннего контура) */
@@ -663,7 +660,6 @@ body.has-cta .toast {
   height: 100%;
   object-fit: cover;
   display: block;
-  filter: grayscale(0.6) contrast(1.03) brightness(0.9);
 }
 
 .upload__icon {
@@ -1256,13 +1252,11 @@ body.has-cta .toast {
 @media (hover: hover) {
   .sketch--tap:hover .sketch__photo {
     transform: scale(1.03);
-    filter: grayscale(0.55) contrast(1.04) brightness(0.95);
   }
 
   /* закончившийся эскиз остаётся приглушённым и не «оживает» */
   .sketch--tap.sketch--soldout:hover .sketch__photo {
     transform: none;
-    filter: grayscale(1) contrast(0.9) brightness(0.72);
   }
 
   .times .time.is-active:hover {

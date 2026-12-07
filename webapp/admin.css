@@ -1120,7 +1120,6 @@ body.adm-lock {
   height: 100%;
   object-fit: cover;
   display: block;
-  filter: saturate(0.6) brightness(0.94);
 }
 
 .adm-photo__empty {
@@ -1730,7 +1729,6 @@ body.adm-lock {
   height: 100%;
   object-fit: cover;
   display: block;
-  filter: saturate(0.45) brightness(0.9) contrast(1.02);
 }
 
 .adm-sketch__body {
@@ -1850,7 +1848,6 @@ body.adm-lock {
   height: 100%;
   object-fit: cover;
   display: block;
-  filter: saturate(0.5) brightness(0.92) contrast(1.02);
 }
 
 .adm-artist__body {
@@ -1997,7 +1994,6 @@ body.adm-lock {
   height: 100%;
   object-fit: cover;
   display: block;
-  filter: saturate(0.55) brightness(0.9);
 }
 
 .adm-portfolio__empty {
@@ -2074,7 +2070,6 @@ body.adm-lock {
   background: var(--card-2);
   font-size: 21px;
   line-height: 1;
-  filter: saturate(0.65);
 }
 
 .adm-style__body {

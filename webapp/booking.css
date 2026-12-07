@@ -1378,13 +1378,8 @@ body.has-cta .toast {
   }
 }
 
-/* ================= мастер: смена профиля на месте (свайп) ================= */
 
-.carousel {
-  touch-action: pan-y;
-  user-select: none;
-  -webkit-user-select: none;
-}
+/* ================= мастер: смена профиля на месте ================= */
 
 .master-stage {
   display: grid;
@@ -1403,22 +1398,6 @@ body.has-cta .toast {
 
 .master__anim--prev {
   animation: master-in-prev var(--motion-base, 200ms) var(--ease-out, ease-out);
-}
-
-.carousel.is-dragging {
-  cursor: grabbing;
-}
-
-.carousel.is-dragging .master__anim {
-  animation: none;
-}
-
-.pager--single {
-  justify-content: center;
-}
-
-.pager__dots[aria-hidden="true"] .pager__dot {
-  cursor: default;
 }
 
 @keyframes master-in-next {

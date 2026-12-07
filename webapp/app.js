@@ -1201,19 +1201,40 @@
     let index = Math.max(0, Math.min(S.artistIndex, masters.length - 1));
     S.artistIndex = index;
 
-    // Карточка мастера живёт на одном экране: свайп меняет только её содержимое.
+    // Стрелки меняют только карточку мастера — вся страница не перезагружается.
     const cardHost = el("div", { class: "master" });
     const animHost = el("div", { class: "master__anim" }, cardHost);
     const counter = el("span", { class: "pager__counter", "aria-live": "polite" }, "");
 
-    const dots =
-      masters.length > 1
-        ? el(
-            "div",
-            { class: "pager__dots", "aria-hidden": "true" },
-            masters.map(() => el("span", { class: "pager__dot" }))
-          )
-        : null;
+    function go(delta) {
+      const next = index + delta;
+      if (next < 0 || next >= masters.length) return;
+      index = next;
+      S.artistIndex = index;
+      haptic("light");
+      paintMaster(delta);
+    }
+
+    const prevBtn = el(
+      "button",
+      {
+        class: "pager__btn",
+        type: "button",
+        "aria-label": "Предыдущий мастер",
+        onClick: () => go(-1),
+      },
+      "←"
+    );
+    const nextBtn = el(
+      "button",
+      {
+        class: "pager__btn",
+        type: "button",
+        "aria-label": "Следующий мастер",
+        onClick: () => go(1),
+      },
+      "→"
+    );
 
     const worksBtn = btn("Работы", "ghost", () => openPortfolio(masters[index]), {
       class: "master__works",
@@ -1272,11 +1293,8 @@
       );
 
       counter.textContent = `${index + 1} / ${masters.length}`;
-      if (dots) {
-        [...dots.children].forEach((dot, dotIndex) => {
-          dot.classList.toggle("is-active", dotIndex === index);
-        });
-      }
+      prevBtn.disabled = index === 0;
+      nextBtn.disabled = index >= masters.length - 1;
       actionBtn.textContent = chosen ? "Продолжить" : "Выбрать этого мастера";
 
       // Перезапускаем анимацию появления с нужной стороны.
@@ -1286,63 +1304,6 @@
         animHost.classList.add(direction > 0 ? "master__anim--next" : "master__anim--prev");
       }
     }
-
-    function go(delta) {
-      const next = index + delta;
-      if (next < 0 || next >= masters.length) return false;
-      index = next;
-      S.artistIndex = index;
-      haptic("light");
-      paintMaster(delta);
-      return true;
-    }
-
-    let startX = 0;
-    let startY = 0;
-    let pointerId = null;
-    let dragDx = 0;
-
-    const carousel = el("div", { class: "carousel" }, animHost);
-
-    carousel.addEventListener("pointerdown", (event) => {
-      if (event.pointerType === "mouse" && event.button !== 0) return;
-      pointerId = event.pointerId;
-      startX = event.clientX;
-      startY = event.clientY;
-      dragDx = 0;
-      carousel.classList.add("is-dragging");
-      try {
-        carousel.setPointerCapture(event.pointerId);
-      } catch (error) {
-        /* не критично */
-      }
-    });
-
-    carousel.addEventListener("pointermove", (event) => {
-      if (pointerId === null || event.pointerId !== pointerId) return;
-      const dx = event.clientX - startX;
-      const dy = event.clientY - startY;
-      if (Math.abs(dx) <= Math.abs(dy)) return;
-      dragDx = dx;
-      const limit = Math.max(-110, Math.min(110, dx));
-      animHost.style.transform = `translateX(${limit}px)`;
-    });
-
-    function finishSwipe(event) {
-      if (pointerId === null || event.pointerId !== pointerId) return;
-      const dragged = dragDx;
-      pointerId = null;
-      dragDx = 0;
-      carousel.classList.remove("is-dragging");
-      animHost.style.transform = "";
-      const dy = Math.abs(event.clientY - startY);
-      if (Math.abs(dragged) > 56 && Math.abs(dragged) > dy * 1.2) {
-        go(dragged < 0 ? 1 : -1);
-      }
-    }
-
-    carousel.addEventListener("pointerup", finishSwipe);
-    carousel.addEventListener("pointercancel", finishSwipe);
 
     mount(
       bookingHeader("Мастер"),
@@ -1362,9 +1323,8 @@
       el(
         "div",
         { class: "master-stage" },
-        carousel,
-        el("div", { class: "pager pager--single" }, counter),
-        dots
+        el("div", { class: "carousel" }, animHost),
+        el("div", { class: "pager" }, prevBtn, counter, nextBtn)
       ),
       worksBtn,
       el("div", { class: "hr" }),

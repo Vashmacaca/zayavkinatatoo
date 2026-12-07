@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
 import uuid
+
 from aiogram import Bot
 from aiohttp import web
 
@@ -17,14 +17,16 @@ from bot.database.repositories import (
     BlockedSlotRepository,
     BookingRepository,
     ClosedDayRepository,
+    PortfolioRepository,
     SketchRepository,
     StyleRepository,
     UserRepository,
 )
-from bot.services.booking_service import BookingError, BookingService
+from bot.services.booking_service import CLEAN_MODES, BookingError, BookingService
 from bot.services.notify import notify_admins
-from bot.utils.slots import human_date, human_date_long
+from bot.utils.slots import future_days, human_date, human_date_long, work_slots
 from bot.utils.texts import booking_status_label, money
+from bot.utils.validation import parse_price, parse_size, parse_title
 from server.auth import validate_init_data
 from server.photos import (
     check_signature,
@@ -40,6 +42,22 @@ UPLOAD_RE = re.compile(r"^[a-f0-9]{32}\.(jpg|png|webp)$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 MAX_UPLOAD = 8 * 1024 * 1024
+
+# Префикс значения photo_id для файлов, загруженных через Mini App
+UPLOAD_PREFIX = "file:uploads/"
+
+# Типы загрузок: подсказка для фронтенда, на хранение не влияет
+UPLOAD_KINDS = ("sketch", "artist", "portfolio", "reference")
+
+# Статусы, которые админ может выставить записи из API
+ADMIN_BOOKING_STATUSES = ("confirmed", "done", "declined", "cancelled")
+BOOKING_FILTERS = {"all", "new", "confirmed", "done", "declined", "cancelled"}
+
+DEFAULT_STYLE_EMOJI = "🎨"
+DESCRIPTION_MAX = 700
+COMMENT_MAX = 500
+STYLE_DESCRIPTION_MAX = 200
+PORTFOLIO_TITLE_MAX = 60
 
 
 def _service(db: Database) -> BookingService:
@@ -57,6 +75,15 @@ def _error(message: str, status: int = 400) -> web.Response:
     return web.json_response({"error": message}, status=status)
 
 
+def _is_admin(request: web.Request) -> bool:
+    """Telegram id пользователя из initData входит в ADMIN_IDS."""
+    tg_user = request.get("tg_user") or {}
+    try:
+        return int(tg_user.get("id", 0)) in config.admin_ids
+    except (TypeError, ValueError):
+        return False
+
+
 async def _current_user(request: web.Request):
     db: Database = request.app["db"]
     tg_user = request["tg_user"]
@@ -67,6 +94,102 @@ async def _current_user(request: web.Request):
     )
 
 
+# ---------------------------------------------------------------- разбор JSON
+
+
+async def _payload(request: web.Request) -> dict | None:
+    """Тело запроса как объект JSON. None — если тело не объект/не JSON."""
+    try:
+        data = await request.json()
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _text(payload: dict, key: str) -> str:
+    value = payload.get(key)
+    return "" if value is None else str(value).strip()
+
+
+def _upload_photo_id(raw_upload_id: str) -> str:
+    """upload_id -> photo_id вида 'file:uploads/<файл>' с проверкой файла."""
+    upload_id = str(raw_upload_id or "").strip()
+    if not upload_id:
+        raise ValueError("Файл не загружен")
+    if not UPLOAD_RE.match(upload_id):
+        raise ValueError("Некорректный файл")
+    if not (config.data_dir / "uploads" / upload_id).is_file():
+        raise ValueError("Файл не найден, загрузите ещё раз")
+    return f"{UPLOAD_PREFIX}{upload_id}"
+
+
+def _style_ids(payload: dict) -> list[int] | None:
+    """style_ids из запроса: None — не меняем, список — заменяем набор."""
+    raw = payload.get("style_ids")
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ValueError("Стили должны быть списком")
+    result: list[int] = []
+    for value in raw:
+        try:
+            result.append(int(value))
+        except (TypeError, ValueError):
+            raise ValueError("Некорректный стиль") from None
+    return result
+
+
+async def _check_styles(db: Database, style_ids: list[int]) -> None:
+    repo = StyleRepository(db)
+    for style_id in style_ids:
+        if await repo.get(style_id) is None:
+            raise ValueError("Стиль не найден")
+
+
+# ---------------------------------------------------------------- представления
+
+
+async def _artist_item(artists: ArtistRepository, artist) -> dict:
+    styles = await artists.styles_of(int(artist["id"]))
+    return {
+        "id": int(artist["id"]),
+        "name": artist["name"],
+        "comment": artist["comment"],
+        "photo_url": media_url("artist", int(artist["id"]))
+        if artist["photo_id"]
+        else None,
+        "styles": [
+            {"id": int(style["id"]), "title": style["title"]} for style in styles
+        ],
+    }
+
+
+def _admin_sketch_item(row) -> dict:
+    return {
+        "id": int(row["id"]),
+        "style_id": int(row["style_id"]),
+        "title": row["title"],
+        "description": row["description"],
+        "size": row["size_cm"],
+        "price": int(row["price"] or 0),
+        "status": row["status"],
+        "is_active": bool(row["is_active"]),
+        "photo_url": media_url("sketch", int(row["id"]))
+        if row["photo_id"]
+        else None,
+    }
+
+
+def _portfolio_photo_url(item) -> str | None:
+    """Ссылка на картинку работы: загруженный файл или прокси из Telegram."""
+    photo_id = str(item["photo_id"] or "")
+    if photo_id.startswith(UPLOAD_PREFIX):
+        return media_url("upload", photo_id[len(UPLOAD_PREFIX) :])
+    if photo_id:
+        return media_url("portfolio", int(item["id"]))
+    return None
+
+
 # ---------------------------------------------------------------- API
 
 
@@ -75,7 +198,8 @@ async def bootstrap(request: web.Request) -> web.Response:
     user = await _current_user(request)
 
     styles = await StyleRepository(db).list_active()
-    artists = await ArtistRepository(db).list_active()
+    artist_repo = ArtistRepository(db)
+    artists = await artist_repo.list_active()
 
     return web.json_response(
         {
@@ -92,6 +216,7 @@ async def bootstrap(request: web.Request) -> web.Response:
                 "first_name": user["first_name"] or "",
                 "username": user["username"] or "",
             },
+            "is_admin": _is_admin(request),
             "styles": [
                 {
                     "id": int(style["id"]),
@@ -101,17 +226,7 @@ async def bootstrap(request: web.Request) -> web.Response:
                 }
                 for style in styles
             ],
-            "artists": [
-                {
-                    "id": int(artist["id"]),
-                    "name": artist["name"],
-                    "comment": artist["comment"],
-                    "photo_url": media_url("artist", int(artist["id"]))
-                    if artist["photo_id"]
-                    else None,
-                }
-                for artist in artists
-            ],
+            "artists": [await _artist_item(artist_repo, artist) for artist in artists],
         }
     )
 
@@ -147,16 +262,55 @@ async def sketches(request: web.Request) -> web.Response:
 
 
 async def _all_sketches(repo: SketchRepository):
-    """Все активные эскизы (без фильтра по стилю)."""
-    return await repo.db.fetch_all(
-        "SELECT * FROM sketches WHERE is_active = 1 ORDER BY id DESC"
+    """Все эскизы (включая скрытые) — для админки."""
+    return await repo.db.fetch_all("SELECT * FROM sketches ORDER BY id DESC")
+
+
+async def artists(request: web.Request) -> web.Response:
+    """Мастера: по стилю и/или свободные на конкретный слот."""
+    db: Database = request.app["db"]
+    raw_style = request.query.get("style_id", "").strip()
+    date = request.query.get("date", "").strip()
+    time = request.query.get("time", "").strip()
+
+    style_id = None
+    if raw_style:
+        if not raw_style.isdigit():
+            return _error("Некорректный стиль")
+        style_id = int(raw_style)
+
+    repo = ArtistRepository(db)
+    if date or time:
+        if not DATE_RE.match(date) or not TIME_RE.match(time):
+            return _error("Некорректная дата или время")
+        rows = await _service(db).free_artists(date, time)
+        if style_id is not None:
+            allowed = {
+                int(artist["id"])
+                for artist in await repo.artists_by_style(style_id)
+            }
+            rows = [row for row in rows if int(row["id"]) in allowed]
+    elif style_id is not None:
+        rows = await repo.artists_by_style(style_id)
+    else:
+        rows = await repo.list_active()
+
+    return web.json_response(
+        {"artists": [await _artist_item(repo, artist) for artist in rows]}
     )
 
 
 async def days(request: web.Request) -> web.Response:
     db: Database = request.app["db"]
+    raw_artist = request.query.get("artist_id", "").strip()
+    artist_id = None
+    if raw_artist:
+        if not raw_artist.isdigit():
+            return _error("Некорректный мастер")
+        artist_id = int(raw_artist)
+
     service = _service(db)
-    day_list, unavailable = await service.available_days()
+    day_list, unavailable = await service.available_days(artist_id=artist_id)
 
     return web.json_response(
         {
@@ -176,36 +330,37 @@ async def days(request: web.Request) -> web.Response:
 async def slots(request: web.Request) -> web.Response:
     db: Database = request.app["db"]
     date = request.query.get("date", "").strip()
+    raw_artist = request.query.get("artist_id", "").strip()
     if not DATE_RE.match(date):
         return _error("Некорректная дата")
 
+    artist_id = None
+    if raw_artist:
+        if not raw_artist.isdigit():
+            return _error("Некорректный мастер")
+        artist_id = int(raw_artist)
+
     service = _service(db)
-    free = await service.free_slots(date)
+    free = await service.free_slots(date, artist_id=artist_id)
     return web.json_response({"date": date, "slots": free})
 
 
-async def artists_for_slot(request: web.Request) -> web.Response:
+async def portfolio(request: web.Request) -> web.Response:
     db: Database = request.app["db"]
-    date = request.query.get("date", "").strip()
-    time = request.query.get("time", "").strip()
-    if not DATE_RE.match(date) or not TIME_RE.match(time):
-        return _error("Некорректная дата или время")
+    raw_artist = request.query.get("artist_id", "").strip()
+    if not raw_artist.isdigit():
+        return _error("Укажите мастера")
 
-    service = _service(db)
-    artists = await service.free_artists(date, time)
-
+    items = await PortfolioRepository(db).list_for_artist(int(raw_artist))
     return web.json_response(
         {
-            "artists": [
+            "items": [
                 {
-                    "id": int(artist["id"]),
-                    "name": artist["name"],
-                    "comment": artist["comment"],
-                    "photo_url": media_url("artist", int(artist["id"]))
-                    if artist["photo_id"]
-                    else None,
+                    "id": int(item["id"]),
+                    "photo_url": _portfolio_photo_url(item),
+                    "title": item["title"],
                 }
-                for artist in artists
+                for item in items
             ]
         }
     )
@@ -216,9 +371,8 @@ async def create_booking(request: web.Request) -> web.Response:
     bot: Bot = request.app["bot"]
     user = await _current_user(request)
 
-    try:
-        payload = await request.json()
-    except json.JSONDecodeError:
+    payload = await _payload(request)
+    if payload is None:
         return _error("Некорректный запрос")
 
     name = str(payload.get("name") or "").strip()
@@ -243,12 +397,10 @@ async def create_booking(request: web.Request) -> web.Response:
 
     custom_photo = None
     if upload_id:
-        if not UPLOAD_RE.match(upload_id):
-            return _error("Некорректный файл")
-        path = config.data_dir / "uploads" / upload_id
-        if not path.is_file():
-            return _error("Файл не найден, загрузите ещё раз")
-        custom_photo = f"file:uploads/{upload_id}"
+        try:
+            custom_photo = _upload_photo_id(upload_id)
+        except ValueError as exc:
+            return _error(str(exc))
 
     if sketch_id is None and not custom_photo and len(custom_text) < 10:
         return _error("Опишите идею или прикрепите референс")
@@ -326,6 +478,10 @@ async def cancel_booking(request: web.Request) -> web.Response:
 
 
 async def upload(request: web.Request) -> web.Response:
+    kind = request.query.get("kind", "").strip()
+    if kind and kind not in UPLOAD_KINDS:
+        return _error("Некорректный тип загрузки")
+
     if not request.content_type.startswith("multipart/"):
         return _error("Ожидается файл")
 
@@ -362,6 +518,534 @@ async def upload(request: web.Request) -> web.Response:
     return web.json_response(
         {"upload_id": filename, "url": media_url("upload", filename)}
     )
+
+
+# ---------------------------------------------------------------- админский API
+
+
+async def admin_overview(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    bookings = BookingRepository(db)
+
+    stats = {
+        "users": await UserRepository(db).count(),
+        "sketches": await SketchRepository(db).count(),
+        "artists": await ArtistRepository(db).count(),
+        "bookings_total": await bookings.count_all(),
+        "by_status": await bookings.counts_by_status(),
+        "revenue_planned": await bookings.planned_sum(),
+        "revenue_done": await bookings.done_sum(),
+    }
+    return web.json_response({"stats": stats})
+
+
+async def admin_bookings(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    status = request.query.get("status", "all").strip() or "all"
+    if status not in BOOKING_FILTERS:
+        return _error("Некорректный статус")
+
+    raw_limit = request.query.get("limit", "50").strip()
+    limit = int(raw_limit) if raw_limit.isdigit() else 50
+    limit = max(1, min(limit, 200))
+
+    rows = await BookingRepository(db).list_filtered(
+        None if status == "all" else status, limit
+    )
+    items = [
+        {
+            "id": int(row["id"]),
+            "status": row["status"],
+            "status_label": booking_status_label(row["status"]),
+            "date": row["date"],
+            "label": human_date(row["date"]),
+            "time": row["time"],
+            "customer": row["customer_name"],
+            "phone": row["phone"],
+            "artist": row["artist_name"] if "artist_name" in row.keys() else None,
+            "sketch": row["sketch_title"] if "sketch_title" in row.keys() else None,
+            "is_custom": bool(row["is_custom"]),
+        }
+        for row in rows
+    ]
+    return web.json_response({"items": items})
+
+
+async def admin_booking_status(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("booking_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный номер записи")
+
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    status = _text(payload, "status")
+    if status not in ADMIN_BOOKING_STATUSES:
+        return _error("Некорректный статус")
+
+    try:
+        await _service(db).change_status(int(raw_id), status)
+    except BookingError as exc:
+        return _error(str(exc))
+    return web.json_response({"ok": True})
+
+
+async def admin_booking_delete(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("booking_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный номер записи")
+
+    try:
+        await _service(db).delete_booking(int(raw_id))
+    except BookingError as exc:
+        return _error(str(exc))
+    return web.json_response({"ok": True})
+
+
+async def admin_bookings_purge(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    mode = request.query.get("status", "").strip()
+    if mode not in CLEAN_MODES:
+        return _error("Некорректный статус")
+
+    removed = await _service(db).purge(CLEAN_MODES[mode])
+    return web.json_response({"removed": removed})
+
+
+async def admin_sketches(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_style = request.query.get("style_id", "").strip()
+    repo = SketchRepository(db)
+
+    if raw_style:
+        if not raw_style.isdigit():
+            return _error("Некорректный стиль")
+        rows = await repo.list_by_style(int(raw_style), only_active=False)
+    else:
+        rows = await _all_sketches(repo)
+
+    return web.json_response({"items": [_admin_sketch_item(row) for row in rows]})
+
+
+async def admin_sketch_create(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    try:
+        style_id = int(payload.get("style_id"))
+    except (TypeError, ValueError):
+        return _error("Выберите стиль")
+    if await StyleRepository(db).get(style_id) is None:
+        return _error("Стиль не найден")
+
+    try:
+        title = parse_title(_text(payload, "title"))
+        price = parse_price(_text(payload, "price"))
+        size_cm = parse_size(_text(payload, "size"))
+        photo_id = ""
+        upload_id = _text(payload, "upload_id")
+        if upload_id:
+            photo_id = _upload_photo_id(upload_id)
+    except ValueError as exc:
+        return _error(str(exc))
+
+    description = _text(payload, "description")
+    if len(description) > DESCRIPTION_MAX:
+        return _error(f"Слишком длинное описание (до {DESCRIPTION_MAX} символов)")
+
+    sketch_id = await SketchRepository(db).create(
+        style_id=style_id,
+        title=title,
+        photo_id=photo_id,
+        description=description,
+        size_cm=size_cm,
+        price=price,
+    )
+    return web.json_response({"id": sketch_id})
+
+
+async def admin_sketch_update(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("sketch_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный эскиз")
+
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    repo = SketchRepository(db)
+    if await repo.get(int(raw_id)) is None:
+        return _error("Эскиз не найден")
+
+    fields: dict = {}
+    try:
+        if "title" in payload:
+            fields["title"] = parse_title(_text(payload, "title"))
+        if "size" in payload:
+            fields["size_cm"] = parse_size(_text(payload, "size"))
+        if "price" in payload:
+            fields["price"] = parse_price(_text(payload, "price"))
+        if "upload_id" in payload and _text(payload, "upload_id"):
+            fields["photo_id"] = _upload_photo_id(_text(payload, "upload_id"))
+    except ValueError as exc:
+        return _error(str(exc))
+
+    if "description" in payload:
+        description = _text(payload, "description")
+        if len(description) > DESCRIPTION_MAX:
+            return _error(f"Слишком длинное описание (до {DESCRIPTION_MAX} символов)")
+        fields["description"] = description
+
+    await repo.update(int(raw_id), **fields)
+    return web.json_response({"ok": True})
+
+
+async def admin_sketch_toggle(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("sketch_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный эскиз")
+
+    repo = SketchRepository(db)
+    sketch = await repo.get(int(raw_id))
+    if sketch is None:
+        return _error("Эскиз не найден")
+
+    is_active = not bool(sketch["is_active"])
+    await repo.set_active(int(raw_id), is_active)
+    return web.json_response({"ok": True, "is_active": is_active})
+
+
+async def admin_sketch_delete(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("sketch_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный эскиз")
+
+    repo = SketchRepository(db)
+    if await repo.get(int(raw_id)) is None:
+        return _error("Эскиз не найден")
+
+    await repo.delete(int(raw_id))
+    return web.json_response({"ok": True})
+
+
+async def admin_artists(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    repo = ArtistRepository(db)
+    portfolio = PortfolioRepository(db)
+
+    items = []
+    for artist in await repo.list_all():
+        item = await _artist_item(repo, artist)
+        item["is_active"] = bool(artist["is_active"])
+        item["portfolio_count"] = await portfolio.count_for_artist(int(artist["id"]))
+        items.append(item)
+    return web.json_response({"items": items})
+
+
+async def admin_artist_create(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    try:
+        name = parse_title(_text(payload, "name"))
+        style_ids = _style_ids(payload)
+        photo_id = None
+        upload_id = _text(payload, "upload_id")
+        if upload_id:
+            photo_id = _upload_photo_id(upload_id)
+    except ValueError as exc:
+        return _error(str(exc))
+
+    comment = _text(payload, "comment")
+    if len(comment) > COMMENT_MAX:
+        return _error(f"Слишком длинный комментарий (до {COMMENT_MAX} символов)")
+
+    if style_ids:
+        try:
+            await _check_styles(db, style_ids)
+        except ValueError as exc:
+            return _error(str(exc))
+
+    artist_id = await ArtistRepository(db).create(
+        name=name, comment=comment, photo_id=photo_id
+    )
+    if style_ids is not None:
+        await ArtistRepository(db).set_styles(artist_id, style_ids)
+    return web.json_response({"id": artist_id})
+
+
+async def admin_artist_update(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("artist_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный мастер")
+
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    repo = ArtistRepository(db)
+    if await repo.get(int(raw_id)) is None:
+        return _error("Мастер не найден")
+
+    name = None
+    comment = None
+    photo_id = None
+    style_ids: list[int] | None = None
+    try:
+        if "name" in payload:
+            name = parse_title(_text(payload, "name"))
+        if "comment" in payload:
+            comment = _text(payload, "comment")
+        if "upload_id" in payload and _text(payload, "upload_id"):
+            photo_id = _upload_photo_id(_text(payload, "upload_id"))
+        style_ids = _style_ids(payload)
+    except ValueError as exc:
+        return _error(str(exc))
+
+    if comment is not None and len(comment) > COMMENT_MAX:
+        return _error(f"Слишком длинный комментарий (до {COMMENT_MAX} символов)")
+    if style_ids:
+        try:
+            await _check_styles(db, style_ids)
+        except ValueError as exc:
+            return _error(str(exc))
+
+    await repo.update(int(raw_id), name=name, comment=comment)
+    if photo_id is not None:
+        await repo.set_photo(int(raw_id), photo_id)
+    if style_ids is not None:
+        await repo.set_styles(int(raw_id), style_ids)
+    return web.json_response({"ok": True})
+
+
+async def admin_artist_toggle(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("artist_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный мастер")
+
+    repo = ArtistRepository(db)
+    artist = await repo.get(int(raw_id))
+    if artist is None:
+        return _error("Мастер не найден")
+
+    is_active = not bool(artist["is_active"])
+    await repo.set_active(int(raw_id), is_active)
+    return web.json_response({"ok": True, "is_active": is_active})
+
+
+async def admin_artist_delete(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("artist_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный мастер")
+
+    repo = ArtistRepository(db)
+    if await repo.get(int(raw_id)) is None:
+        return _error("Мастер не найден")
+
+    await repo.delete(int(raw_id))
+    return web.json_response({"ok": True})
+
+
+async def admin_portfolio_add(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("artist_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный мастер")
+    if await ArtistRepository(db).get(int(raw_id)) is None:
+        return _error("Мастер не найден")
+
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    try:
+        photo_id = _upload_photo_id(_text(payload, "upload_id"))
+    except ValueError as exc:
+        return _error(str(exc))
+
+    title = _text(payload, "title")
+    if len(title) > PORTFOLIO_TITLE_MAX:
+        return _error(f"Подпись должна быть до {PORTFOLIO_TITLE_MAX} символов")
+
+    item_id = await PortfolioRepository(db).add(
+        artist_id=int(raw_id), photo_id=photo_id, title=title
+    )
+    return web.json_response({"id": item_id})
+
+
+async def admin_portfolio_delete(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("item_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректная работа")
+
+    repo = PortfolioRepository(db)
+    if await repo.get(int(raw_id)) is None:
+        return _error("Работа не найдена")
+
+    await repo.delete(int(raw_id))
+    return web.json_response({"ok": True})
+
+
+async def admin_styles(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    rows = await StyleRepository(db).list_all()
+    return web.json_response(
+        {
+            "items": [
+                {
+                    "id": int(row["id"]),
+                    "title": row["title"],
+                    "emoji": row["emoji"],
+                    "description": row["description"],
+                    "is_active": bool(row["is_active"]),
+                }
+                for row in rows
+            ]
+        }
+    )
+
+
+async def admin_style_create(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    try:
+        title = parse_title(_text(payload, "title"))
+    except ValueError as exc:
+        return _error(str(exc))
+
+    emoji = _text(payload, "emoji") or DEFAULT_STYLE_EMOJI
+    emoji = emoji[:4]
+
+    description = _text(payload, "description")
+    if len(description) > STYLE_DESCRIPTION_MAX:
+        return _error(
+            f"Слишком длинное описание (до {STYLE_DESCRIPTION_MAX} символов)"
+        )
+
+    style_id = await StyleRepository(db).create(
+        title=title, emoji=emoji, description=description
+    )
+    return web.json_response({"id": style_id})
+
+
+async def admin_style_toggle(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("style_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный стиль")
+
+    repo = StyleRepository(db)
+    style = await repo.get(int(raw_id))
+    if style is None:
+        return _error("Стиль не найден")
+
+    is_active = not bool(style["is_active"])
+    await repo.set_active(int(raw_id), is_active)
+    return web.json_response({"ok": True, "is_active": is_active})
+
+
+async def admin_style_delete(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("style_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный стиль")
+
+    repo = StyleRepository(db)
+    if await repo.get(int(raw_id)) is None:
+        return _error("Стиль не найден")
+
+    await repo.delete(int(raw_id))
+    return web.json_response({"ok": True})
+
+
+async def admin_schedule(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    days_list = future_days()
+
+    closed: set[str] = set()
+    closed_repo = ClosedDayRepository(db)
+    for date in days_list:
+        if await closed_repo.is_closed(date):
+            closed.add(date)
+
+    blocked: dict[str, int] = {}
+    blocked_times: dict[str, list[str]] = {}
+    if days_list:
+        repo = BlockedSlotRepository(db)
+        blocked = await repo.counts_between(days_list[0], days_list[-1])
+        blocked_times = await repo.times_between(days_list[0], days_list[-1])
+
+    return web.json_response(
+        {
+            "days": [
+                {
+                    "date": date,
+                    "label": human_date(date),
+                    "closed": date in closed,
+                    "blocked_count": blocked.get(date, 0),
+                    "blocked_slots": blocked_times.get(date, []),
+                }
+                for date in days_list
+            ],
+            "slots": work_slots(),
+        }
+    )
+
+
+async def admin_schedule_day(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    date = _text(payload, "date")
+    if not DATE_RE.match(date):
+        return _error("Некорректная дата")
+
+    repo = ClosedDayRepository(db)
+    if bool(payload.get("closed")):
+        await repo.add(date)
+    else:
+        await repo.remove(date)
+    return web.json_response({"ok": True})
+
+
+async def admin_schedule_slot(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    date = _text(payload, "date")
+    time = _text(payload, "time")
+    if not DATE_RE.match(date) or not TIME_RE.match(time):
+        return _error("Некорректная дата или время")
+    if time not in work_slots():
+        return _error("Нет такого времени в графике")
+
+    repo = BlockedSlotRepository(db)
+    if bool(payload.get("blocked")):
+        await repo.add(date, time)
+    else:
+        await repo.remove(date, time)
+    return web.json_response({"ok": True})
 
 
 # ---------------------------------------------------------------- медиа
@@ -407,6 +1091,19 @@ async def media_sketch(request: web.Request) -> web.Response:
     return await _send_media(request, sketch["photo_id"], "sketch", identity)
 
 
+async def media_portfolio(request: web.Request) -> web.Response:
+    """Фото работы из портфолио: file_id из Telegram проксируется как картинка."""
+    db: Database = request.app["db"]
+    identity = request.match_info["item_id"]
+    if not identity.isdigit():
+        raise web.HTTPNotFound()
+
+    item = await PortfolioRepository(db).get(int(identity))
+    if item is None:
+        raise web.HTTPNotFound()
+    return await _send_media(request, item["photo_id"], "portfolio", identity)
+
+
 async def media_upload(request: web.Request) -> web.Response:
     identity = request.match_info["name"]
     if not UPLOAD_RE.match(identity):
@@ -443,6 +1140,16 @@ async def auth_middleware(request: web.Request, handler):
 
 
 @web.middleware
+async def admin_middleware(request: web.Request, handler):
+    """Все /api/admin/* доступны только Telegram id из ADMIN_IDS."""
+    if not request.path.startswith("/api/admin"):
+        return await handler(request)
+    if not _is_admin(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    return await handler(request)
+
+
+@web.middleware
 async def errors_middleware(request: web.Request, handler):
     try:
         return await handler(request)
@@ -468,19 +1175,64 @@ def create_app(db: Database, bot: Bot) -> web.Application:
 
     app.middlewares.append(errors_middleware)
     app.middlewares.append(auth_middleware)
+    app.middlewares.append(admin_middleware)
 
     app.router.add_get("/api/bootstrap", bootstrap)
     app.router.add_get("/api/sketches", sketches)
     app.router.add_get("/api/days", days)
     app.router.add_get("/api/slots", slots)
-    app.router.add_get("/api/artists", artists_for_slot)
+    app.router.add_get("/api/artists", artists)
+    app.router.add_get("/api/portfolio", portfolio)
     app.router.add_post("/api/bookings", create_booking)
     app.router.add_get("/api/bookings", my_bookings)
     app.router.add_post("/api/bookings/{booking_id}/cancel", cancel_booking)
     app.router.add_post("/api/upload", upload)
 
+    # админский API (доступ проверяет admin_middleware)
+    app.router.add_get("/api/admin/overview", admin_overview)
+    app.router.add_get("/api/admin/bookings", admin_bookings)
+    app.router.add_delete("/api/admin/bookings", admin_bookings_purge)
+    app.router.add_post(
+        "/api/admin/bookings/{booking_id}/status", admin_booking_status
+    )
+    app.router.add_delete("/api/admin/bookings/{booking_id}", admin_booking_delete)
+
+    app.router.add_get("/api/admin/sketches", admin_sketches)
+    app.router.add_post("/api/admin/sketches", admin_sketch_create)
+    app.router.add_post(
+        "/api/admin/sketches/{sketch_id}/update", admin_sketch_update
+    )
+    app.router.add_post(
+        "/api/admin/sketches/{sketch_id}/toggle", admin_sketch_toggle
+    )
+    app.router.add_delete("/api/admin/sketches/{sketch_id}", admin_sketch_delete)
+
+    app.router.add_get("/api/admin/artists", admin_artists)
+    app.router.add_post("/api/admin/artists", admin_artist_create)
+    app.router.add_post(
+        "/api/admin/artists/{artist_id}/update", admin_artist_update
+    )
+    app.router.add_post(
+        "/api/admin/artists/{artist_id}/toggle", admin_artist_toggle
+    )
+    app.router.add_delete("/api/admin/artists/{artist_id}", admin_artist_delete)
+    app.router.add_post(
+        "/api/admin/artists/{artist_id}/portfolio", admin_portfolio_add
+    )
+    app.router.add_delete("/api/admin/portfolio/{item_id}", admin_portfolio_delete)
+
+    app.router.add_get("/api/admin/styles", admin_styles)
+    app.router.add_post("/api/admin/styles", admin_style_create)
+    app.router.add_post("/api/admin/styles/{style_id}/toggle", admin_style_toggle)
+    app.router.add_delete("/api/admin/styles/{style_id}", admin_style_delete)
+
+    app.router.add_get("/api/admin/schedule", admin_schedule)
+    app.router.add_post("/api/admin/schedule/day", admin_schedule_day)
+    app.router.add_post("/api/admin/schedule/slot", admin_schedule_slot)
+
     app.router.add_get("/media/artist/{artist_id}", media_artist)
     app.router.add_get("/media/sketch/{sketch_id}", media_sketch)
+    app.router.add_get("/media/portfolio/{item_id}", media_portfolio)
     app.router.add_get("/media/upload/{name}", media_upload)
 
     app.router.add_get("/", index)

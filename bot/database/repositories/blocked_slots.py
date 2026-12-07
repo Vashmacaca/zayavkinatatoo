@@ -57,6 +57,18 @@ class BlockedSlotRepository:
         )
         return {str(row["date"]): int(row["cnt"]) for row in rows}
 
+    async def times_between(self, start: str, end: str) -> dict[str, list[str]]:
+        """Заблокированные часы по дням: {дата: ["12:30", ...]}."""
+        rows = await self.db.fetch_all(
+            "SELECT date, time FROM blocked_slots "
+            "WHERE date BETWEEN ? AND ? ORDER BY date, time",
+            (start, end),
+        )
+        result: dict[str, list[str]] = {}
+        for row in rows:
+            result.setdefault(str(row["date"]), []).append(str(row["time"]))
+        return result
+
     async def clear_date(self, date: str) -> None:
         await self.db.execute("DELETE FROM blocked_slots WHERE date = ?", (date,))
 

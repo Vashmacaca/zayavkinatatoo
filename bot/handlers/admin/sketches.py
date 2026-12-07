@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
@@ -27,6 +26,7 @@ from bot.utils.texts import (
     money,
     sketch_status_label,
 )
+from bot.utils.validation import parse_price, parse_size, parse_title
 
 router = protect_admin_router(Router(name="admin_sketches"))
 
@@ -172,11 +172,10 @@ async def cb_new(call: CallbackQuery, db: Database, state: FSMContext) -> None:
 
 @router.message(SketchAdd.title)
 async def msg_title(message: Message, state: FSMContext) -> None:
-    title = (message.text or "").strip()
-    if not 2 <= len(title) <= 60:
-        await message.answer(
-            "Название должно быть от 2 до 60 символов.", reply_markup=cancel_kb()
-        )
+    try:
+        title = parse_title(message.text or "")
+    except ValueError as exc:
+        await message.answer(str(exc), reply_markup=cancel_kb())
         return
     await state.update_data(title=title)
     await state.set_state(SketchAdd.description)
@@ -208,8 +207,11 @@ async def msg_description(message: Message, state: FSMContext) -> None:
 
 @router.message(SketchAdd.size)
 async def msg_size(message: Message, state: FSMContext) -> None:
-    raw = (message.text or "").strip()
-    size = "" if raw == "-" else raw[:30]
+    try:
+        size = parse_size(message.text or "")
+    except ValueError as exc:
+        await message.answer(str(exc), reply_markup=cancel_kb())
+        return
     await state.update_data(size_cm=size)
     await state.set_state(SketchAdd.price)
     await message.answer(
@@ -221,13 +223,12 @@ async def msg_size(message: Message, state: FSMContext) -> None:
 
 @router.message(SketchAdd.price)
 async def msg_price(message: Message, state: FSMContext) -> None:
-    digits = re.sub(r"\D", "", message.text or "")
-    if not digits:
-        await message.answer(
-            "Нужна цена числом, например: 8000", reply_markup=cancel_kb()
-        )
+    try:
+        price = parse_price(message.text or "")
+    except ValueError as exc:
+        await message.answer(str(exc), reply_markup=cancel_kb())
         return
-    await state.update_data(price=int(digits))
+    await state.update_data(price=price)
     await state.set_state(SketchAdd.photo)
     await message.answer(
         "Шаг 5/5. Отправьте фото эскиза — это обязательный шаг.",
@@ -250,9 +251,8 @@ async def msg_photo(message: Message, state: FSMContext, db: Database) -> None:
         price=int(data.get("price", 0)),
     )
 
-    await message.answer(f"✅ Эскиз создан (ID <code>{sketch_id}</code>).")
+    # После создания показываем только карточку эскиза — без лишних сообщений
     await _send_card(message, db, sketch_id)
-    await _show_list(message, db, int(data["style_id"]), 0)
 
 
 @router.message(SketchAdd.photo)
@@ -303,23 +303,31 @@ async def msg_edit_value(message: Message, state: FSMContext, db: Database) -> N
     value: object
 
     if field == "price":
-        digits = re.sub(r"\D", "", raw)
-        if not digits:
-            await message.answer("Нужна цена числом.", reply_markup=cancel_kb())
+        try:
+            value = parse_price(raw)
+        except ValueError as exc:
+            await message.answer(str(exc), reply_markup=cancel_kb())
             return
-        value = int(digits)
     elif field == "title":
-        if not 2 <= len(raw) <= 60:
+        try:
+            value = parse_title(raw)
+        except ValueError as exc:
+            await message.answer(str(exc), reply_markup=cancel_kb())
+            return
+    elif field == "description":
+        value = "" if raw == "-" else raw
+        if len(str(value)) > 700:
             await message.answer(
-                "Название должно быть от 2 до 60 символов.",
+                "Слишком длинное описание (до 700 символов).",
                 reply_markup=cancel_kb(),
             )
             return
-        value = raw
-    elif field == "description":
-        value = "" if raw == "-" else raw
     elif field == "size_cm":
-        value = "" if raw == "-" else raw[:30]
+        try:
+            value = parse_size(raw)
+        except ValueError as exc:
+            await message.answer(str(exc), reply_markup=cancel_kb())
+            return
     elif field == "photo_id":
         if message.photo:
             value = message.photo[-1].file_id

@@ -210,9 +210,11 @@ class BookingRepository:
         if status:
             return await self.db.fetch_all(
                 """
-                SELECT b.*, s.title AS sketch_title
+                SELECT b.*, s.title AS sketch_title,
+                       a.name AS artist_name, a.comment AS artist_comment
                 FROM bookings AS b
                 LEFT JOIN sketches AS s ON s.id = b.sketch_id
+                LEFT JOIN artists AS a ON a.id = b.artist_id
                 WHERE b.status = ?
                 ORDER BY b.date, b.time
                 LIMIT ?
@@ -221,9 +223,11 @@ class BookingRepository:
             )
         return await self.db.fetch_all(
             """
-            SELECT b.*, s.title AS sketch_title
+            SELECT b.*, s.title AS sketch_title,
+                   a.name AS artist_name, a.comment AS artist_comment
             FROM bookings AS b
             LEFT JOIN sketches AS s ON s.id = b.sketch_id
+            LEFT JOIN artists AS a ON a.id = b.artist_id
             ORDER BY b.date DESC, b.time DESC
             LIMIT ?
             """,

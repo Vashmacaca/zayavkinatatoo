@@ -20,7 +20,7 @@ from bot.keyboards.admin import (
     clean_kb,
     confirm_kb,
 )
-from bot.services.booking_service import BookingError, BookingService
+from bot.services.booking_service import CLEAN_MODES, BookingError, BookingService
 from bot.utils.photos import photo_ref
 from bot.utils.slots import human_date
 from bot.utils.telegram import replace_message, safe_edit_photo
@@ -139,12 +139,6 @@ async def cb_set_status(call: CallbackQuery, db: Database) -> None:
     )
 
 # ---------- очистка записей ----------
-
-CLEAN_MODES = {
-    "cancelled": ("cancelled", "declined"),
-    "done": ("done",),
-    "all": ("new", "confirmed", "done", "declined", "cancelled"),
-}
 
 CLEAN_TITLES = {
     "cancelled": "отменённые и отклонённые",

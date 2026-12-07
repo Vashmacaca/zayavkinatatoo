@@ -14,6 +14,7 @@ from bot.keyboards.common import cancel_kb
 from bot.states.admin import StyleAdd
 from bot.utils.telegram import safe_edit
 from bot.utils.texts import esc
+from bot.utils.validation import parse_title
 
 router = protect_admin_router(Router(name="admin_styles"))
 
@@ -57,11 +58,10 @@ async def cb_add(call: CallbackQuery, state: FSMContext) -> None:
 
 @router.message(StyleAdd.title)
 async def msg_title(message: Message, state: FSMContext) -> None:
-    title = (message.text or "").strip()
-    if not 2 <= len(title) <= 40:
-        await message.answer(
-            "Название должно быть от 2 до 40 символов.", reply_markup=cancel_kb()
-        )
+    try:
+        title = parse_title(message.text or "")
+    except ValueError as exc:
+        await message.answer(str(exc), reply_markup=cancel_kb())
         return
     await state.update_data(title=title)
     await state.set_state(StyleAdd.emoji)

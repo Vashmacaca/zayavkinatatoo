@@ -672,3 +672,54 @@ p {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+/* ---------- общие утилиты (карточки/строки/бейджи) ---------- */
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.row--between {
+  justify-content: space-between;
+}
+
+.row--wrap {
+  flex-wrap: wrap;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.badge--accent {
+  color: var(--accent);
+  border-color: rgba(216, 255, 62, 0.4);
+}
+
+.badge--danger {
+  color: #ffb3ad;
+  border-color: rgba(255, 75, 62, 0.35);
+}
+
+.badge--dim {
+  color: var(--dim);
+}
+

@@ -66,10 +66,68 @@ def artist_item_kb(artist) -> InlineKeyboardMarkup:
         text="💬 Комментарий", callback_data=f"adm:arted:{artist['id']}:comment"
     )
     kb.button(text="🖼 Фото", callback_data=f"adm:arted:{artist['id']}:photo_id")
+    kb.button(text="🎨 Стили", callback_data=f"adm:astyle:{artist['id']}")
+    kb.button(text="🖼 Работы", callback_data=f"adm:aportfolio:{artist['id']}")
     kb.button(text=toggle, callback_data=f"adm:artist:toggle:{artist['id']}")
     kb.button(text="🗑 Удалить", callback_data=f"adm:artist:del:{artist['id']}")
-    kb.adjust(2, 2, 1)
+    kb.adjust(2, 2, 2, 1)
     kb.row(InlineKeyboardButton(text="⬅️ К мастерам", callback_data="adm:artists"))
+    return kb.as_markup()
+
+
+def artist_styles_kb(artist_id: int, styles, selected: set[int]) -> InlineKeyboardMarkup:
+    """Список стилей с ✅/⬜: тап переключает специализацию мастера."""
+    kb = InlineKeyboardBuilder()
+    for style in styles:
+        mark = "✅" if int(style["id"]) in selected else "⬜"
+        kb.button(
+            text=f"{mark} {style['emoji']} {style['title']}",
+            callback_data=f"adm:astyle:{artist_id}:{style['id']}",
+        )
+    kb.adjust(1)
+    kb.row(
+        InlineKeyboardButton(
+            text="⬅️ К мастеру", callback_data=f"adm:artist:{artist_id}"
+        )
+    )
+    return kb.as_markup()
+
+
+def portfolio_kb(artist_id: int, items) -> InlineKeyboardMarkup:
+    """Список работ мастера: открыть работу, добавить новую."""
+    kb = InlineKeyboardBuilder()
+    for index, item in enumerate(items, start=1):
+        title = str(item["title"] or "").strip()
+        text = f"🖼 {index}. {title}" if title else f"🖼 Работа {index}"
+        kb.button(
+            text=text,
+            callback_data=f"adm:apview:{artist_id}:{item['id']}",
+        )
+    kb.adjust(1)
+    kb.row(
+        InlineKeyboardButton(
+            text="➕ Добавить фото", callback_data=f"adm:apadd:{artist_id}"
+        )
+    )
+    kb.row(
+        InlineKeyboardButton(
+            text="⬅️ К мастеру", callback_data=f"adm:artist:{artist_id}"
+        )
+    )
+    return kb.as_markup()
+
+
+def portfolio_item_kb(artist_id: int, item_id: int) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(
+        text="🗑 Удалить", callback_data=f"adm:apdel:{artist_id}:{item_id}"
+    )
+    kb.adjust(1)
+    kb.row(
+        InlineKeyboardButton(
+            text="⬅️ К работам", callback_data=f"adm:aportfolio:{artist_id}"
+        )
+    )
     return kb.as_markup()
 
 

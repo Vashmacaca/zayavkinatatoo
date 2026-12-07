@@ -71,6 +71,16 @@ PNG = bytes.fromhex(
 )
 
 
+async def upload_photo(client: TestClient, headers: dict, kind: str | None = None):
+    """Загружает маленький PNG и возвращает ответ сервера."""
+    form = FormData()
+    form.add_field("photo", PNG, filename="photo.png", content_type="image/png")
+    url = f"/api/upload?kind={kind}" if kind else "/api/upload"
+    response = await client.post(url, data=form, headers=headers)
+    check(response.status == 200, f"загрузка ({kind}): {response.status}")
+    return await response.json()
+
+
 async def run() -> None:
     db_path = Path(tempfile.mkdtemp(prefix="miniapp-test-")) / "studio.db"
     db = Database(db_path)
@@ -97,6 +107,12 @@ async def run() -> None:
     init_data = make_init_data(tg_user, token)
     headers = {"X-Telegram-Init-Data": init_data}
 
+    admin_tg_id = int(config.admin_ids[0])
+    admin_user = {"id": admin_tg_id, "first_name": "Админ", "username": "admin"}
+    admin_headers = {
+        "X-Telegram-Init-Data": make_init_data(admin_user, token)
+    }
+
     try:
         # 1. без авторизации — 401
         response = await client.get("/api/bootstrap")
@@ -109,6 +125,8 @@ async def run() -> None:
         check(data["salon"]["name"], "нет данных салона")
         check(len(data["styles"]) == 1, "стили не пришли")
         check(len(data["artists"]) == 1, "мастера не пришли")
+        check(data["is_admin"] is False, "обычный клиент стал админом")
+        check(data["artists"][0]["styles"] == [], "у мастера не должно быть стилей")
 
         # 3. каталог
         response = await client.get("/api/sketches", headers=headers)
@@ -176,12 +194,11 @@ async def run() -> None:
         check(sketch["status"] == "available", "эскиз не вернулся в продажу")
 
         # 9. загрузка референса и запись «своя идея»
-        form = FormData()
-        form.add_field("photo", PNG, filename="ref.png", content_type="image/png")
-        response = await client.post("/api/upload", data=form, headers=headers)
-        check(response.status == 200, f"загрузка: {response.status}")
-        uploaded = await response.json()
-        check((config.data_dir / "uploads" / uploaded["upload_id"]).is_file(), "файла нет")
+        uploaded = await upload_photo(client, headers)
+        check(
+            (config.data_dir / "uploads" / uploaded["upload_id"]).is_file(),
+            "файла нет",
+        )
 
         response = await client.get(uploaded["url"])
         check(response.status == 200, "картинка не отдаётся")
@@ -230,7 +247,371 @@ async def run() -> None:
         check(response.status == 200, "styles.css не отдаётся")
         await response.read()
 
-        print("✅ API OK: авторизация, каталог, слоты, мастера, запись, отмена, загрузка")
+        # ---------- админский API ----------
+
+        # 11. обычный клиент не получает доступ к админке (403)
+        response = await client.get("/api/admin/overview", headers=headers)
+        check(
+            response.status == 403,
+            f"не-админ должен получить 403, получил {response.status}",
+        )
+        forbidden = await response.json()
+        check(forbidden.get("error") == "forbidden", "неверный текст ошибки 403")
+
+        # 12. админ из ADMIN_IDS видит статистику (200)
+        response = await client.get("/api/admin/overview", headers=admin_headers)
+        check(response.status == 200, f"overview: {response.status}")
+        stats = (await response.json())["stats"]
+        for key in (
+            "users",
+            "sketches",
+            "artists",
+            "bookings_total",
+            "by_status",
+            "revenue_planned",
+            "revenue_done",
+        ):
+            check(key in stats, f"в статистике нет {key}")
+        check(stats["bookings_total"] == 2, "в статистике неверное число записей")
+        check(stats["by_status"].get("cancelled") == 1, "нет статусов записей")
+
+        # 13. bootstrap помечает админа
+        response = await client.get("/api/bootstrap", headers=admin_headers)
+        admin_data = await response.json()
+        check(admin_data["is_admin"] is True, "is_admin не выставлен")
+
+        # 14. стили: создание и список
+        response = await client.post(
+            "/api/admin/styles",
+            json={"title": "Олдскул", "emoji": "🖤"},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"создание стиля: {response.status}")
+        style2 = (await response.json())["id"]
+
+        response = await client.get("/api/admin/styles", headers=admin_headers)
+        style_items = (await response.json())["items"]
+        check(len(style_items) == 2, "список стилей неполный")
+        check(
+            any(item["id"] == style2 and item["title"] == "Олдскул" for item in style_items),
+            "нового стиля нет в списке",
+        )
+
+        # 15. мастера: создание с привязкой к стилю
+        response = await client.post(
+            "/api/admin/artists",
+            json={"name": "Борис", "comment": "олдскул", "style_ids": [style2]},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"создание мастера: {response.status}")
+        artist2 = (await response.json())["id"]
+
+        response = await client.get("/api/admin/artists", headers=admin_headers)
+        artist_items = (await response.json())["items"]
+        check(len(artist_items) == 2, "список мастеров неполный")
+        saved = next(item for item in artist_items if item["id"] == artist2)
+        check(saved["portfolio_count"] == 0, "портфолио не пустое")
+        check(
+            [item["id"] for item in saved["styles"]] == [style2],
+            "стили мастера не сохранились",
+        )
+
+        # 16. фильтр мастеров по стилю
+        response = await client.get(
+            f"/api/artists?style_id={style2}", headers=admin_headers
+        )
+        filtered = (await response.json())["artists"]
+        check(
+            len(filtered) == 1 and filtered[0]["id"] == artist2,
+            "фильтр по стилю вернул не того мастера",
+        )
+        check(filtered[0]["styles"][0]["title"] == "Олдскул", "нет стилей в ответе")
+
+        # мастер «Аня» пока без стиля — фильтр по первому стилю пуст
+        response = await client.get(
+            f"/api/artists?style_id={style_id}", headers=admin_headers
+        )
+        check(
+            (await response.json())["artists"] == [],
+            "мастер без стиля попал в фильтр",
+        )
+        response = await client.post(
+            f"/api/admin/artists/{artist_id}/update",
+            json={"style_ids": [style_id]},
+            headers=admin_headers,
+        )
+        check(response.status == 200, "не удалось обновить стили мастера")
+        response = await client.get(
+            f"/api/artists?style_id={style_id}", headers=admin_headers
+        )
+        filtered = (await response.json())["artists"]
+        check(
+            len(filtered) == 1 and filtered[0]["id"] == artist_id,
+            "после привязки стиля мастер не найден",
+        )
+
+        # 17. портфолио: загрузка фото и добавление работы
+        portfolio_upload = await upload_photo(client, admin_headers, "portfolio")
+        response = await client.post(
+            f"/api/admin/artists/{artist2}/portfolio",
+            json={"upload_id": portfolio_upload["upload_id"], "title": "Дракон"},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"добавление работы: {response.status}")
+        portfolio_id = (await response.json())["id"]
+
+        response = await client.get(
+            f"/api/portfolio?artist_id={artist2}", headers=headers
+        )
+        portfolio_items = (await response.json())["items"]
+        check(
+            len(portfolio_items) == 1 and portfolio_items[0]["id"] == portfolio_id,
+            "работа не попала в портфолио",
+        )
+        check(portfolio_items[0]["title"] == "Дракон", "потерялся заголовок работы")
+
+        response = await client.get(portfolio_items[0]["photo_url"])
+        check(response.status == 200, "фото работы не отдаётся")
+        await response.read()
+
+        # 18. удаление работы
+        response = await client.delete(
+            f"/api/admin/portfolio/{portfolio_id}", headers=admin_headers
+        )
+        check(response.status == 200, f"удаление работы: {response.status}")
+        response = await client.get(
+            f"/api/portfolio?artist_id={artist2}", headers=headers
+        )
+        check((await response.json())["items"] == [], "работа не удалилась")
+
+        # 19. валидация: «abc» и «12abc» — не цена
+        for bad_price in ("abc", "12abc"):
+            response = await client.post(
+                "/api/admin/sketches",
+                json={"style_id": style2, "title": "Птица 2", "price": bad_price},
+                headers=admin_headers,
+            )
+            check(
+                response.status == 400,
+                f"цена {bad_price!r}: ожидали 400, получили {response.status}",
+            )
+            error = await response.json()
+            check("Цена" in error.get("error", ""), "непонятный текст ошибки цены")
+
+        response = await client.post(
+            "/api/admin/sketches",
+            json={"style_id": style2, "title": "a", "price": 100},
+            headers=admin_headers,
+        )
+        check(response.status == 400, "короткое название сохранилось")
+
+        response = await client.post(
+            "/api/admin/sketches",
+            json={"style_id": style2, "title": "Птица 2", "price": 100, "size": "x" * 31},
+            headers=admin_headers,
+        )
+        check(response.status == 400, "слишком длинный размер сохранился")
+
+        # 20. создание эскиза админом (с уже загруженным фото)
+        response = await client.post(
+            "/api/admin/sketches",
+            json={
+                "style_id": style2,
+                "title": "Дракон",
+                "description": "на спину",
+                "size": "15 см",
+                "price": 5000,
+                "upload_id": portfolio_upload["upload_id"],
+            },
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"создание эскиза: {response.status}")
+        sketch2 = (await response.json())["id"]
+
+        saved = await sketches.get(sketch2)
+        check(saved is not None and saved["price"] == 5000, "эскиз не сохранён")
+        check(
+            str(saved["photo_id"]).startswith("file:uploads/"),
+            "фото эскиза не привязано",
+        )
+
+        response = await client.get(
+            f"/api/admin/sketches?style_id={style2}", headers=admin_headers
+        )
+        admin_sketches = (await response.json())["items"]
+        check(
+            len(admin_sketches) == 1 and admin_sketches[0]["id"] == sketch2,
+            "админский список эскизов неверен",
+        )
+        check(admin_sketches[0]["photo_url"], "нет ссылки на фото эскиза")
+
+        response = await client.get(admin_sketches[0]["photo_url"])
+        check(response.status == 200, "фото эскиза не отдаётся")
+        await response.read()
+
+        response = await client.get("/api/sketches", headers=headers)
+        catalog = (await response.json())["items"]
+        check(
+            any(item["id"] == sketch2 for item in catalog),
+            "новый эскиз не попал в каталог",
+        )
+
+        # 21. правка эскиза и скрытие
+        response = await client.post(
+            f"/api/admin/sketches/{sketch2}/update",
+            json={"price": 7000, "title": "Дракон 2"},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"правка эскиза: {response.status}")
+        saved = await sketches.get(sketch2)
+        check(saved["price"] == 7000 and saved["title"] == "Дракон 2", "правка не прошла")
+
+        response = await client.post(
+            f"/api/admin/sketches/{sketch2}/toggle", headers=admin_headers
+        )
+        toggled = await response.json()
+        check(toggled["is_active"] is False, "эскиз не скрылся")
+        response = await client.get("/api/sketches", headers=headers)
+        catalog = (await response.json())["items"]
+        check(
+            all(item["id"] != sketch2 for item in catalog),
+            "скрытый эскиз виден клиентам",
+        )
+        await client.post(
+            f"/api/admin/sketches/{sketch2}/toggle", headers=admin_headers
+        )
+
+        # 22. записи в админке
+        response = await client.get(
+            "/api/admin/bookings?status=all&limit=50", headers=admin_headers
+        )
+        check(response.status == 200, f"admin bookings: {response.status}")
+        admin_rows = (await response.json())["items"]
+        check(len(admin_rows) == 2, "админ видит не все записи")
+        row = next(item for item in admin_rows if item["id"] == custom_id)
+        check(row["customer"] == "Иван Петров", "имя клиента потерялось")
+        check(row["phone"], "телефон клиента потерялся")
+        check(row["status_label"], "нет подписи статуса")
+        check(row["is_custom"] is True, "своя идея не помечена")
+
+        response = await client.get(
+            "/api/admin/bookings?status=new", headers=admin_headers
+        )
+        check(len((await response.json())["items"]) == 1, "фильтр статуса не работает")
+
+        # 23. смена статуса и удаление записи
+        response = await client.post(
+            f"/api/admin/bookings/{custom_id}/status",
+            json={"status": "confirmed"},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"смена статуса: {response.status}")
+        check(
+            (await bookings.get(custom_id))["status"] == "confirmed",
+            "статус записи не изменился",
+        )
+
+        response = await client.delete(
+            f"/api/admin/bookings/{booking_id}", headers=admin_headers
+        )
+        check(response.status == 200, f"удаление записи: {response.status}")
+        check(await bookings.get(booking_id) is None, "запись не удалилась")
+
+        response = await client.delete(
+            "/api/admin/bookings?status=cancelled", headers=admin_headers
+        )
+        check((await response.json())["removed"] == 0, "удалять было нечего")
+
+        response = await client.delete(
+            "/api/admin/bookings?status=all", headers=admin_headers
+        )
+        check((await response.json())["removed"] == 1, "очистка не удалила запись")
+
+        response = await client.get("/api/admin/overview", headers=admin_headers)
+        stats = (await response.json())["stats"]
+        check(stats["bookings_total"] == 0, "записи остались после очистки")
+
+        # 24. график: закрытый день и заблокированный час
+        response = await client.get("/api/admin/schedule", headers=admin_headers)
+        schedule = await response.json()
+        check(bool(schedule["days"]), "в графике нет дней")
+        check(bool(schedule["slots"]), "в графике нет часов")
+
+        day = schedule["days"][1]["date"]
+        response = await client.post(
+            "/api/admin/schedule/day",
+            json={"date": day, "closed": True},
+            headers=admin_headers,
+        )
+        check(response.status == 200, "не удалось закрыть день")
+        response = await client.get("/api/admin/schedule", headers=admin_headers)
+        schedule = await response.json()
+        closed_day = next(item for item in schedule["days"] if item["date"] == day)
+        check(closed_day["closed"] is True, "день не закрылся")
+
+        response = await client.post(
+            "/api/admin/schedule/slot",
+            json={"date": day, "time": schedule["slots"][0], "blocked": True},
+            headers=admin_headers,
+        )
+        check(response.status == 200, "не удалось заблокировать час")
+        response = await client.get("/api/admin/schedule", headers=admin_headers)
+        schedule = await response.json()
+        blocked_day = next(item for item in schedule["days"] if item["date"] == day)
+        check(blocked_day["blocked_count"] == 1, "час не заблокировался")
+
+        response = await client.post(
+            "/api/admin/schedule/day",
+            json={"date": day, "closed": False},
+            headers=admin_headers,
+        )
+        check(response.status == 200, "не удалось открыть день")
+
+        # 25. доступность и слоты для конкретного мастера
+        response = await client.get(
+            f"/api/days?artist_id={artist_id}", headers=headers
+        )
+        check(response.status == 200, f"дни мастера: {response.status}")
+        artist_days = (await response.json())["days"]
+        check(bool(artist_days), "нет дней для мастера")
+
+        response = await client.get(
+            f"/api/slots?date={date}&artist_id={artist_id}", headers=headers
+        )
+        check(response.status == 200, f"слоты мастера: {response.status}")
+        check("slots" in await response.json(), "нет поля slots")
+
+        # 26. скрытие мастера убирает его из фильтра по стилю
+        response = await client.post(
+            f"/api/admin/artists/{artist2}/toggle", headers=admin_headers
+        )
+        check((await response.json())["is_active"] is False, "мастер не скрылся")
+        response = await client.get(
+            f"/api/artists?style_id={style2}", headers=headers
+        )
+        check(
+            (await response.json())["artists"] == [],
+            "скрытый мастер попал в фильтр",
+        )
+        await client.post(
+            f"/api/admin/artists/{artist2}/toggle", headers=admin_headers
+        )
+
+        # 27. удаление мастера и стиля
+        response = await client.delete(
+            f"/api/admin/artists/{artist2}", headers=admin_headers
+        )
+        check(response.status == 200, f"удаление мастера: {response.status}")
+        response = await client.delete(
+            f"/api/admin/styles/{style2}", headers=admin_headers
+        )
+        check(response.status == 200, f"удаление стиля: {response.status}")
+        check(await sketches.get(sketch2) is None, "эскиз удалённого стиля остался")
+
+        print(
+            "✅ API OK: авторизация, каталог, слоты, мастера, запись, отмена, "
+            "загрузка, админка, стили, портфолио, валидация, график"
+        )
     finally:
         await client.close()
         await db.close()

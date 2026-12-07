@@ -15,6 +15,13 @@ from bot.database.repositories.closed_days import ClosedDayRepository
 from bot.database.repositories.sketches import SketchRepository
 from bot.utils.slots import future_days, is_past_slot, work_slots
 
+# Режимы очистки записей: какой набор статусов удаляется
+CLEAN_MODES: dict[str, tuple[str, ...]] = {
+    "cancelled": ("cancelled", "declined"),
+    "done": ("done",),
+    "all": ("new", "confirmed", "done", "declined", "cancelled"),
+}
+
 
 class BookingError(Exception):
     """Ошибка, которую можно показать пользователю как есть."""

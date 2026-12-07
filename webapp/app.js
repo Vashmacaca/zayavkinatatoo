@@ -14,30 +14,44 @@
   const sheetBody = document.getElementById("sheet-body");
   const toastEl = document.getElementById("toast");
 
+  /** Порядок записи: работа/своя идея → мастер → дата → время → контакты. */
+  const STEPS = 5;
+
   const S = {
     salon: null,
     me: null,
+    isAdmin: false,
     styles: [],
     sketches: [],
     artists: [],
     activeStyle: null,
     step: 1,
+    view: 0,
+    masters: null,
+    mastersKey: "",
     days: null,
+    daysArtist: undefined,
     day: null,
     slots: [],
+    slotsDate: null,
+    slotsArtist: undefined,
     time: null,
-    freeArtists: [],
     artistIndex: 0,
     draft: {
       sketch: null,
       customText: "",
       uploadId: null,
       uploadUrl: null,
+      artistId: null,
+      artistName: "",
       name: "",
       phone: "",
       comment: "",
     },
   };
+
+  let wantCustomFocus = false;
+  let portfolioToken = 0;
 
   /* ---------------- утилиты ---------------- */
 
@@ -51,6 +65,7 @@
 
   let toastTimer = null;
   function toast(text) {
+    if (!toastEl) return;
     toastEl.textContent = text;
     toastEl.classList.add("is-visible");
     clearTimeout(toastTimer);
@@ -60,11 +75,6 @@
   function fail(error) {
     const message = error?.message || "Что-то пошло не так";
     toast(message);
-    try {
-      tg?.showAlert?.(message);
-    } catch (e) {
-      /* ignore */
-    }
     haptic("heavy");
   }
 
@@ -110,10 +120,19 @@
     return node;
   }
 
+  /** Каждый mount() — новое «поколение» вьюхи, чтобы отсекать ответы устаревших запросов. */
   function mount(...children) {
-    root.replaceChildren(...children);
+    S.view += 1;
+    root.replaceChildren(...children.flat(Infinity));
     window.scrollTo({ top: 0 });
   }
+
+  function startView(...children) {
+    mount(...children);
+    return S.view;
+  }
+
+  const isCurrent = (token) => S.view === token;
 
   function btn(text, kind, onClick, extra = {}) {
     const classes = ["btn", `btn--${kind}`];
@@ -146,14 +165,14 @@
   }
 
   function progress(step) {
-    return el(
-      "div",
-      { class: "progress" },
-      [1, 2, 3, 4].map((index) =>
-        el("span", { class: index <= step ? "is-active" : "" })
-      )
-    );
+    const marks = [];
+    for (let index = 1; index <= STEPS; index += 1) {
+      marks.push(el("span", { class: index <= step ? "is-active" : "" }));
+    }
+    return el("div", { class: "progress" }, marks);
   }
+
+  const stepLabel = (step) => `Шаг ${step} из ${STEPS}`;
 
   function field(labelText, input, hint) {
     return el(
@@ -187,6 +206,7 @@
   }
 
   function closeSheet() {
+    portfolioToken += 1;
     sheet.hidden = true;
     sheetBody.replaceChildren();
   }
@@ -198,16 +218,19 @@
   /* ---------------- старт ---------------- */
 
   async function init() {
-    mount(el("p", { class: "dim" }, "Загружаю…"));
+    const token = startView(el("p", { class: "dim" }, "Загружаю…"));
     try {
       const data = await api("/api/bootstrap");
+      if (!isCurrent(token)) return;
       S.salon = data.salon;
       S.me = data.me;
-      S.styles = data.styles;
-      S.artists = data.artists;
+      S.styles = Array.isArray(data.styles) ? data.styles : [];
+      S.artists = Array.isArray(data.artists) ? data.artists : [];
+      S.isAdmin = Boolean(data.is_admin);
       if (!S.draft.name) S.draft.name = data.me?.first_name || "";
       showHome();
     } catch (error) {
+      if (!isCurrent(token)) return;
       mount(
         el("h2", {}, "Не удалось открыть приложение"),
         el("p", {}, "Закройте и откройте снова. Если повторяется — напишите мастеру."),
@@ -218,36 +241,54 @@
   }
 
   function showHome() {
+    const actions = [
+      btn("Выбрать эскиз", "primary", () => showCatalog()),
+      btn("Мои записи", "ghost", () => showMy()),
+    ];
+    if (S.isAdmin) actions.push(btn("🛠 Админка", "ghost", () => openAdmin()));
+
     mount(
       topbar(null, S.me?.username ? `@${S.me.username}` : ""),
       el("span", { class: "label" }, "Тату-студия"),
       el("h1", {}, S.salon?.name || "TatuBot"),
       el("p", {}, "Эскизы, мастера и запись на сеанс — без переписки и звонков."),
-      el(
-        "div",
-        { class: "stack" },
-        btn("Выбрать эскиз", "primary", () => showCatalog()),
-        btn("Мои записи", "ghost", () => showMy())
-      ),
+      el("div", { class: "stack" }, actions),
       el("div", { class: "hr" }),
       infoCard()
     );
   }
 
+  function openAdmin() {
+    const admin = window.TatuAdmin;
+    if (admin && typeof admin.open === "function") {
+      try {
+        admin.open();
+        return;
+      } catch (error) {
+        fail(error);
+        return;
+      }
+    }
+    toast("Админка ещё не подключена");
+  }
+
   /* ---------------- каталог ---------------- */
 
   async function showCatalog() {
-    mount(topbar(showHome, "Каталог"), el("p", { class: "dim" }, "Загружаю эскизы…"));
+    const token = startView(topbar(showHome, "Каталог"), el("p", { class: "dim" }, "Загружаю эскизы…"));
 
     try {
       if (!S.sketches.length) {
         const data = await api("/api/sketches");
-        S.sketches = data.items;
+        if (!isCurrent(token)) return;
+        S.sketches = Array.isArray(data.items) ? data.items : [];
       }
     } catch (error) {
+      if (!isCurrent(token)) return;
       fail(error);
     }
 
+    if (!isCurrent(token)) return;
     renderCatalog();
   }
 
@@ -278,7 +319,7 @@
               renderCatalog();
             },
           },
-          `${style.emoji} ${style.title}`
+          `${style.emoji || ""} ${style.title}`.trim()
         )
       )
     );
@@ -322,13 +363,15 @@
     mount(
       topbar(showHome, "Каталог"),
       el("h1", {}, "Эскизы"),
-      el("p", {}, "Выберите готовую работу — или опишите свою идею при записи."),
+      el("p", {}, "Выберите готовую работу — или опишите свою идею."),
       chips,
       grid,
       el("div", { class: "hr" }),
       btn("Своя идея", "ghost", () => {
-        S.draft.sketch = null;
-        startBooking(1, true);
+        setSketch(null);
+        S.step = 1;
+        wantCustomFocus = true;
+        renderBooking();
       })
     );
   }
@@ -363,9 +406,10 @@
       el("div", { class: "hr" }),
       available
         ? btn("Записаться на этот эскиз", "primary", () => {
-            S.draft.sketch = item;
+            setSketch(item);
             closeSheet();
-            startBooking(2);
+            S.step = 2;
+            renderBooking();
           })
         : btn("Эскиз занят", "ghost", () => {}, { disabled: true })
     );
@@ -373,60 +417,149 @@
     sheet.hidden = false;
   }
 
-  /* ---------------- запись ---------------- */
+  /* ---------------- запись: поток ---------------- */
 
-  async function startBooking(step, forceCustom = false) {
-    S.step = step;
-    if (forceCustom) S.draft.customText = S.draft.customText || "";
-    if (step === 2 && !S.days) {
-      try {
-        const data = await api("/api/days");
-        S.days = data.days;
-      } catch (error) {
-        fail(error);
-        S.days = [];
-      }
-    }
-    renderBooking();
+  /** Смена эскиза сбрасывает зависимые от стиля выборы (мастер/дата/время). */
+  function setSketch(item) {
+    const previousId = S.draft.sketch?.id ?? null;
+    S.draft.sketch = item || null;
+    const nextId = S.draft.sketch?.id ?? null;
+    if (previousId === nextId) return;
+
+    S.masters = null;
+    S.mastersKey = "";
+    S.artistIndex = 0;
+    S.draft.artistId = null;
+    S.draft.artistName = "";
+    resetSchedule();
+  }
+
+  function resetSchedule() {
+    S.day = null;
+    S.time = null;
+    S.slots = [];
+    S.slotsDate = null;
+    S.slotsArtist = undefined;
+  }
+
+  function renderBooking() {
+    if (S.step === 1) return showSketchStep();
+    if (S.step === 2) return showMasterStep();
+    if (S.step === 3) return showDateStep();
+    if (S.step === 4) return showTimeStep();
+    return showContactsStep();
   }
 
   function bookingHeader(title) {
     return topbar(() => {
-      if (S.step === 1) showCatalog();
-      else {
-        S.step -= 1;
-        renderBooking();
+      if (S.step <= 1) {
+        showCatalog();
+        return;
       }
+      S.step -= 1;
+      renderBooking();
     }, title);
   }
 
-  function renderBooking() {
-    if (S.step === 1) return stepSketch();
-    if (S.step === 2) return stepDateTime();
-    if (S.step === 3) return stepMaster();
-    return stepContacts();
+  /* ----- шаг 1: эскиз или своя идея ----- */
+
+  async function showSketchStep() {
+    const token = startView(
+      bookingHeader("Запись"),
+      progress(1),
+      el("p", { class: "dim" }, "Загружаю эскизы…")
+    );
+
+    if (!S.sketches.length) {
+      try {
+        const data = await api("/api/sketches");
+        if (!isCurrent(token) || S.step !== 1) return;
+        S.sketches = Array.isArray(data.items) ? data.items : [];
+      } catch (error) {
+        if (!isCurrent(token) || S.step !== 1) return;
+        fail(error);
+        mount(
+          bookingHeader("Запись"),
+          progress(1),
+          el("span", { class: "label" }, stepLabel(1)),
+          el("h1", {}, "Эскизы не загрузились"),
+          el("p", {}, error?.message || "Попробуйте ещё раз."),
+          el(
+            "div",
+            { class: "stack" },
+            btn("Повторить", "primary", () => showSketchStep()),
+            btn("Можно своими словами", "ghost", () => {
+              renderSketchStep();
+            })
+          )
+        );
+        return;
+      }
+    }
+
+    if (!isCurrent(token) || S.step !== 1) return;
+    renderSketchStep();
   }
 
-  function stepSketch() {
+  function renderSketchStep() {
     const available = S.sketches.filter((item) => item.status === "available");
+
+    let nextButton = null;
+
+    function isReady() {
+      return (
+        Boolean(S.draft.sketch) ||
+        (S.draft.customText || "").trim().length >= 10 ||
+        Boolean(S.draft.uploadId)
+      );
+    }
+
+    function refreshReady() {
+      if (nextButton) nextButton.disabled = !isReady();
+    }
+
+    const hint = el("p", { class: "hint" }, "");
+
+    function updateHint() {
+      let text =
+        "Выберите эскиз или опишите идею своими словами (от 10 символов), можно прикрепить референс.";
+      if (S.draft.sketch) {
+        text = `Выбран эскиз «${S.draft.sketch.title}».`;
+      } else if ((S.draft.customText || "").trim().length >= 10) {
+        text = "Описания достаточно — жмите «Далее».";
+      } else if (S.draft.uploadId) {
+        text = "Референс прикреплён — можно продолжать.";
+      }
+      hint.textContent = text;
+    }
+
+    const cards = [];
+
+    function paintCards() {
+      cards.forEach(({ node, item }) => {
+        const selected = S.draft.sketch?.id === item.id;
+        node.classList.toggle("is-selected", selected);
+        node.style.outline = selected ? "2px solid var(--accent)" : "";
+        node.style.outlineOffset = selected ? "-2px" : "";
+      });
+    }
 
     const grid = available.length
       ? el(
           "div",
           { class: "grid" },
-          available.map((item) =>
-            el(
+          available.map((item) => {
+            const node = el(
               "div",
               {
                 class: "sketch",
                 onClick: () => {
-                  S.draft.sketch = item;
-                  renderBooking();
+                  haptic("light");
+                  setSketch(S.draft.sketch?.id === item.id ? null : item);
+                  paintCards();
+                  refreshReady();
+                  updateHint();
                 },
-                style:
-                  S.draft.sketch?.id === item.id
-                    ? "outline:2px solid var(--accent)"
-                    : "",
               },
               el(
                 "div",
@@ -437,10 +570,13 @@
                 "div",
                 { class: "sketch__body" },
                 el("div", { class: "sketch__title" }, item.title),
-                el("div", { class: "sketch__price" }, item.price_label)
+                el("div", { class: "sketch__price" }, item.price_label),
+                item.size ? el("div", { class: "sketch__meta" }, item.size) : null
               )
-            )
-          )
+            );
+            cards.push({ node, item });
+            return node;
+          })
         )
       : el("div", { class: "empty" }, "Свободных эскизов нет — опишите свою идею");
 
@@ -449,179 +585,267 @@
       placeholder: "Сюжет, стиль, размер и место на теле",
       onInput: (event) => {
         S.draft.customText = event.target.value;
+        refreshReady();
+        updateHint();
       },
     });
-    textarea.value = S.draft.customText;
+    textarea.value = S.draft.customText || "";
 
-    const uploadLabel = el(
-      "label",
-      { class: "upload" },
+    const uploadVisual = () =>
       S.draft.uploadUrl
         ? el("img", { src: S.draft.uploadUrl, alt: "Референс" })
-        : el("span", {}, "📷 Прикрепить референс"),
-      el("input", {
-        type: "file",
-        accept: "image/*",
-        hidden: true,
-        onChange: async (event) => {
-          const file = event.target.files?.[0];
-          if (!file) return;
-          try {
-            const form = new FormData();
-            form.append("photo", file);
-            const data = await api("/api/upload", { method: "POST", body: form });
-            S.draft.uploadId = data.upload_id;
-            S.draft.uploadUrl = data.url;
-            toast("Референс прикреплён");
-            renderBooking();
-          } catch (error) {
-            fail(error);
-          }
-        },
-      })
-    );
+        : el("span", {}, "📷 Прикрепить референс");
 
-    const ready = Boolean(S.draft.sketch) || S.draft.customText.trim().length >= 10 || S.draft.uploadId;
+    const fileInput = el("input", {
+      type: "file",
+      accept: "image/*",
+      hidden: true,
+      onChange: async (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        try {
+          const form = new FormData();
+          form.append("photo", file);
+          const data = await api("/api/upload", { method: "POST", body: form });
+          S.draft.uploadId = data.upload_id;
+          S.draft.uploadUrl = data.url;
+          uploadLabel.replaceChildren(uploadVisual(), fileInput);
+          event.target.value = "";
+          toast("Референс прикреплён");
+          refreshReady();
+          updateHint();
+        } catch (error) {
+          fail(error);
+        }
+      },
+    });
+
+    const uploadLabel = el("label", { class: "upload" }, uploadVisual(), fileInput);
+
+    nextButton = btn(
+      "Далее",
+      "primary",
+      () => {
+        if (!isReady()) return;
+        S.step = 2;
+        renderBooking();
+      },
+      { disabled: true }
+    );
 
     mount(
       bookingHeader("Запись"),
       progress(1),
-      el("span", { class: "label" }, "Шаг 1 из 4"),
+      el("span", { class: "label" }, stepLabel(1)),
       el("h1", {}, "Что будем бить?"),
-      el("p", {}, "Выберите свободный эскиз или опишите свою идею — мастер предложит вариант."),
+      el(
+        "p",
+        {},
+        "Сначала работа: готовый эскиз или своя идея. Мастер подберётся по стилю эскиза."
+      ),
       grid,
       el("div", { class: "hr" }),
       el("h2", {}, "Своя идея"),
       field("Описание", textarea),
       field("Референс", uploadLabel),
-      btn("Далее", "primary", () => startBooking(2), { disabled: !ready })
-    );
-  }
-
-  function stepDateTime() {
-    if (!S.days) {
-      mount(topbar(() => startBooking(1), "Дата"), el("p", { class: "dim" }, "Загружаю…"));
-      startBooking(2);
-      return;
-    }
-
-    const dayChips = el(
-      "div",
-      { class: "days" },
-      S.days.map((day) =>
-        el(
-          "button",
-          {
-            class: `day ${S.day === day.date ? "is-active" : ""}`,
-            type: "button",
-            disabled: !day.available,
-            onClick: async () => {
-              S.day = day.date;
-              S.time = null;
-              S.freeArtists = [];
-              try {
-                const data = await api(`/api/slots?date=${encodeURIComponent(day.date)}`);
-                S.slots = data.slots;
-              } catch (error) {
-                fail(error);
-                S.slots = [];
-              }
-              renderBooking();
-            },
-          },
-          el("div", { class: "day__date" }, day.label.split(",")[0]),
-          el("div", { class: "day__weekday" }, day.label.split(",")[1] || "")
-        )
-      )
+      hint,
+      nextButton
     );
 
-    const times = S.day
-      ? S.slots.length
-        ? el(
-            "div",
-            { class: "times" },
-            S.slots.map((slot) =>
-              el(
-                "button",
-                {
-                  class: `time ${S.time === slot ? "is-active" : ""}`,
-                  type: "button",
-                  onClick: () => {
-                    S.time = slot;
-                    S.freeArtists = [];
-                    S.artistIndex = 0;
-                    renderBooking();
-                  },
-                },
-                slot
-              )
-            )
-          )
-        : el("div", { class: "empty" }, "На этот день всё занято")
-      : el("p", { class: "dim" }, "Выберите день выше");
+    paintCards();
+    refreshReady();
+    updateHint();
 
-    mount(
-      bookingHeader("Дата и время"),
-      progress(2),
-      el("span", { class: "label" }, "Шаг 2 из 4"),
-      el("h1", {}, "Когда удобно?"),
-      dayChips,
-      el("div", { class: "hr" }),
-      times,
-      btn("Далее", "primary", () => startBooking(3), {
-        disabled: !S.day || !S.time,
-      })
-    );
-  }
-
-  async function stepMaster() {
-    if (!S.day || !S.time) {
-      S.step = 2;
-      return renderBooking();
-    }
-
-    if (!S.freeArtists.length) {
-      mount(topbar(() => startBooking(2), "Мастер"), el("p", { class: "dim" }, "Ищу свободных мастеров…"));
+    if (wantCustomFocus) {
+      wantCustomFocus = false;
       try {
-        const data = await api(
-          `/api/artists?date=${encodeURIComponent(S.day)}&time=${encodeURIComponent(S.time)}`
-        );
-        S.freeArtists = data.artists;
-        S.artistIndex = 0;
-      } catch (error) {
-        fail(error);
-        S.freeArtists = [];
+        textarea.focus({ preventScroll: true });
+        textarea.scrollIntoView({ block: "center", behavior: "smooth" });
+      } catch (e) {
+        /* ignore */
       }
     }
+  }
 
-    if (!S.freeArtists.length) {
+  /* ----- шаг 2: мастер ----- */
+
+  function mastersKey() {
+    const styleId = S.draft.sketch?.style_id;
+    return styleId ? `style:${styleId}` : "all";
+  }
+
+  async function loadMasters(force = false) {
+    const key = mastersKey();
+    if (!force && S.masters && S.mastersKey === key) return S.masters;
+
+    const styleId = S.draft.sketch?.style_id;
+    const path = styleId
+      ? `/api/artists?style_id=${encodeURIComponent(styleId)}`
+      : "/api/artists";
+    const data = await api(path);
+    const list = Array.isArray(data?.artists)
+      ? data.artists
+      : Array.isArray(data?.items)
+        ? data.items
+        : [];
+
+    S.masters = list;
+    S.mastersKey = key;
+
+    if (S.draft.artistId && !list.some((artist) => artist.id === S.draft.artistId)) {
+      S.draft.artistId = null;
+      S.draft.artistName = "";
+      resetSchedule();
+    }
+    return list;
+  }
+
+  async function showMasterStep() {
+    const token = startView(
+      bookingHeader("Мастер"),
+      progress(2),
+      el("p", { class: "dim" }, "Подбираю мастера…")
+    );
+
+    let list;
+    try {
+      list = await loadMasters();
+    } catch (error) {
+      if (!isCurrent(token) || S.step !== 2) return;
+      fail(error);
       mount(
         bookingHeader("Мастер"),
-        progress(3),
-        el("span", { class: "label" }, "Шаг 3 из 4"),
-        el("h1", {}, "Все заняты"),
-        el("div", { class: "empty" }, "На это время свободных мастеров нет"),
-        btn("Выбрать другое время", "primary", () => {
-          S.time = null;
-          startBooking(2);
-        })
+        progress(2),
+        el("span", { class: "label" }, stepLabel(2)),
+        el("h1", {}, "Мастера не загрузились"),
+        el("p", {}, error?.message || "Проверьте связь и попробуйте снова."),
+        el(
+          "div",
+          { class: "stack" },
+          btn("Повторить", "primary", async () => {
+            try {
+              await loadMasters(true);
+              renderBooking();
+            } catch (repeatError) {
+              fail(repeatError);
+            }
+          }),
+          btn("Назад", "ghost", () => {
+            S.step = 1;
+            renderBooking();
+          })
+        )
       );
       return;
     }
 
-    const index = Math.min(S.artistIndex, S.freeArtists.length - 1);
-    const artist = S.freeArtists[index];
+    if (!isCurrent(token) || S.step !== 2) return;
+    renderMasterStep(list);
+  }
+
+  function artistStyles(artist) {
+    if (Array.isArray(artist?.styles)) return artist.styles;
+    const fromBootstrap = S.artists.find((item) => item.id === artist?.id);
+    return Array.isArray(fromBootstrap?.styles) ? fromBootstrap.styles : [];
+  }
+
+  function styleTitle(styleId) {
+    return S.styles.find((style) => style.id === styleId)?.title || "";
+  }
+
+  function chooseMaster(artist) {
+    const changed = S.draft.artistId !== artist.id;
+    S.draft.artistId = artist.id;
+    S.draft.artistName = artist.name;
+    if (changed) resetSchedule();
+    S.step = 3;
+    renderBooking();
+  }
+
+  function renderNoMasters() {
+    const sketch = S.draft.sketch;
+    const title = sketch ? styleTitle(sketch.style_id) : "";
+    const hasSketch = Boolean(sketch);
+
+    mount(
+      bookingHeader("Мастер"),
+      progress(2),
+      el("span", { class: "label" }, stepLabel(2)),
+      el("h1", {}, hasSketch ? "У этого стиля пока нет мастеров" : "Мастеров пока нет"),
+      el(
+        "p",
+        {},
+        hasSketch
+          ? `Стиль «${title || "выбранного эскиза"}» пока не закреплён ни за одним мастером. Выберите другую работу — и мы подберём мастера.`
+          : "Мы ещё не добавили мастеров. Загляните позже или напишите нам в Telegram."
+      ),
+      el(
+        "div",
+        { class: "empty" },
+        hasSketch ? "Выберите другую работу в каталоге" : "Список мастеров пуст"
+      ),
+      el(
+        "div",
+        { class: "stack" },
+        btn("Выбрать другую работу", "primary", () => {
+          S.step = 1;
+          renderBooking();
+        }),
+        hasSketch
+          ? btn("Своя идея, любой мастер", "ghost", () => {
+              setSketch(null);
+              renderBooking();
+            })
+          : null,
+        btn("На главную", "ghost", () => showHome())
+      )
+    );
+  }
+
+  function renderMasterStep(list) {
+    const masters = list || [];
+    if (!masters.length) {
+      renderNoMasters();
+      return;
+    }
+
+    const index = Math.max(0, Math.min(S.artistIndex, masters.length - 1));
+    S.artistIndex = index;
+    const artist = masters[index];
     const chosen = S.draft.artistId === artist.id;
 
     const photo = artist.photo_url
       ? el("img", { class: "master__photo", src: artist.photo_url, alt: artist.name })
       : el("div", { class: "master__photo master__photo--empty" }, "фото скоро появится");
 
+    const styles = artistStyles(artist);
+    const stylesRow = styles.length
+      ? el(
+          "div",
+          { class: "chips master__styles" },
+          styles.map((style) => {
+            const emoji = S.styles.find((item) => item.id === style.id)?.emoji || "";
+            return el(
+              "span",
+              { class: "chip chip--static" },
+              `${emoji} ${style.title || ""}`.trim()
+            );
+          })
+        )
+      : null;
+
     mount(
       bookingHeader("Мастер"),
-      progress(3),
-      el("span", { class: "label" }, "Шаг 3 из 4"),
+      progress(2),
+      el("span", { class: "label" }, stepLabel(2)),
       el("h1", {}, "Кто делает?"),
+      el(
+        "p",
+        {},
+        S.draft.sketch
+          ? `Мастера, которые делают «${S.draft.sketch.title}».`
+          : "Мастера, которые возьмут вашу идею."
+      ),
       el(
         "div",
         { class: "master" },
@@ -631,7 +855,7 @@
           { class: "master__body" },
           el("div", { class: "master__name" }, artist.name),
           artist.comment ? el("div", { class: "master__comment" }, artist.comment) : null,
-          el("div", { class: "master__free" }, `Свободен: ${S.day}, ${S.time}`)
+          stylesRow
         )
       ),
       el(
@@ -650,38 +874,411 @@
           },
           "←"
         ),
-        el("span", { class: "pager__counter" }, `${index + 1} / ${S.freeArtists.length}`),
+        el("span", { class: "pager__counter" }, `${index + 1} / ${masters.length}`),
         el(
           "button",
           {
             class: "pager__btn",
             type: "button",
-            disabled: index >= S.freeArtists.length - 1,
+            disabled: index >= masters.length - 1,
             onClick: () => {
-              S.artistIndex = Math.min(S.freeArtists.length - 1, index + 1);
+              S.artistIndex = Math.min(masters.length - 1, index + 1);
               renderBooking();
             },
           },
           "→"
         )
       ),
+      btn("🖼 Работы", "ghost", () => openPortfolio(artist), { class: "master__works" }),
       el("div", { class: "hr" }),
-      btn(chosen ? "✅ Мастер выбран" : "Выбрать этого мастера", "primary", () => {
-        S.draft.artistId = artist.id;
-        S.draft.artistName = artist.name;
-        startBooking(4);
-      })
+      btn(chosen ? "Продолжить" : "Выбрать этого мастера", "primary", () => chooseMaster(artist))
     );
   }
 
+  async function openPortfolio(artist) {
+    haptic("light");
+    const token = ++portfolioToken;
+
+    const header = (title) =>
+      el(
+        "div",
+        { class: "booking__top sheet__head" },
+        el("h2", {}, title),
+        el("button", { class: "btn btn--ghost btn--small", type: "button", onClick: closeSheet }, "Закрыть")
+      );
+
+    sheetBody.replaceChildren(
+      el("div", { class: "sheet__grab" }),
+      header("Работы"),
+      el("p", { class: "dim" }, `Загружаю работы ${artist.name}…`)
+    );
+    sheet.hidden = false;
+
+    let items = [];
+    let requestError = null;
+    try {
+      const data = await api(`/api/portfolio?artist_id=${encodeURIComponent(artist.id)}`);
+      items = Array.isArray(data?.items) ? data.items : [];
+    } catch (error) {
+      requestError = error;
+    }
+
+    if (token !== portfolioToken) return;
+    if (requestError) fail(requestError);
+
+    const content = items.length
+      ? el(
+          "div",
+          { class: "grid portfolio" },
+          items.map((item) =>
+            el(
+              "div",
+              { class: "sketch sketch--static" },
+              el(
+                "div",
+                { class: "sketch__media" },
+                el("img", {
+                  src: item.photo_url,
+                  alt: item.title || "Работа мастера",
+                  loading: "lazy",
+                })
+              ),
+              el(
+                "div",
+                { class: "sketch__body" },
+                el("div", { class: "sketch__title" }, item.title || "Без названия")
+              )
+            )
+          )
+        )
+      : el("div", { class: "empty" }, "Пока нет работ");
+
+    sheetBody.replaceChildren(el("div", { class: "sheet__grab" }), header("Работы"), content);
+  }
+
+  /* ----- шаг 3: дата ----- */
+
+  async function loadDays(force = false) {
+    const artistId = S.draft.artistId ?? null;
+    if (!force && S.days && S.daysArtist === artistId) return S.days;
+
+    const path = artistId
+      ? `/api/days?artist_id=${encodeURIComponent(artistId)}`
+      : "/api/days";
+    const data = await api(path);
+    const list = Array.isArray(data?.days) ? data.days : [];
+
+    S.days = list;
+    S.daysArtist = artistId;
+
+    if (S.day && !list.some((item) => item.date === S.day && item.available)) {
+      S.day = null;
+      S.time = null;
+    }
+    return list;
+  }
+
+  async function showDateStep() {
+    const token = startView(
+      bookingHeader("Дата"),
+      progress(3),
+      el("p", { class: "dim" }, "Смотрю свободные дни…")
+    );
+
+    let days;
+    try {
+      days = await loadDays();
+    } catch (error) {
+      if (!isCurrent(token) || S.step !== 3) return;
+      fail(error);
+      mount(
+        bookingHeader("Дата"),
+        progress(3),
+        el("span", { class: "label" }, stepLabel(3)),
+        el("h1", {}, "Дни не загрузились"),
+        el("p", {}, error?.message || "Попробуйте ещё раз."),
+        el(
+          "div",
+          { class: "stack" },
+          btn("Повторить", "primary", () => renderBooking()),
+          btn("Назад", "ghost", () => {
+            S.step = 2;
+            renderBooking();
+          })
+        )
+      );
+      return;
+    }
+
+    if (!isCurrent(token) || S.step !== 3) return;
+    renderDateStep(days);
+  }
+
+  function dayParts(day) {
+    const label = String(day?.label || "");
+    const parts = label.split(",");
+    return {
+      date: (parts[0] || "").trim() || String(day?.date || ""),
+      weekday: (parts[1] || "").trim(),
+    };
+  }
+
+  function prettyDate(date) {
+    const day = (S.days || []).find((item) => item.date === date);
+    return day?.long || day?.label || date || "—";
+  }
+
+  function renderDateStep(days) {
+    const list = (days || []).filter(Boolean);
+    const dayNodes = [];
+    let nextButton = null;
+
+    function paintDays() {
+      dayNodes.forEach(({ node, day }) => {
+        const active = S.day === day.date;
+        node.classList.toggle("is-active", active);
+        node.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+
+    function refreshReady() {
+      if (nextButton) nextButton.disabled = !S.day;
+    }
+
+    const dayChips = el(
+      "div",
+      { class: "days" },
+      list.map((day) => {
+        const parts = dayParts(day);
+        const node = el(
+          "button",
+          {
+            class: "day",
+            type: "button",
+            disabled: !day.available,
+            onClick: () => {
+              haptic("light");
+              if (S.day !== day.date) {
+                S.day = day.date;
+                S.time = null;
+                S.slots = [];
+                S.slotsDate = null;
+                S.slotsArtist = undefined;
+              }
+              paintDays();
+              refreshReady();
+            },
+          },
+          el("div", { class: "day__date" }, parts.date),
+          el("div", { class: "day__weekday" }, parts.weekday)
+        );
+        dayNodes.push({ node, day });
+        return node;
+      })
+    );
+
+    const nothingFree = list.length
+      ? !list.some((day) => day.available)
+      : true;
+
+    nextButton = btn(
+      "Далее",
+      "primary",
+      () => {
+        if (!S.day) return;
+        S.step = 4;
+        renderBooking();
+      },
+      { disabled: !S.day }
+    );
+
+    mount(
+      bookingHeader("Дата"),
+      progress(3),
+      el("span", { class: "label" }, stepLabel(3)),
+      el("h1", {}, "Когда удобно?"),
+      el(
+        "p",
+        {},
+        `${S.draft.artistName || "Мастер"} · выберите день`
+      ),
+      dayChips,
+      nothingFree
+        ? el("div", { class: "empty" }, "Свободных дней нет — попробуйте другого мастера")
+        : null,
+      el("div", { class: "hr" }),
+      nothingFree
+        ? btn("Выбрать другого мастера", "ghost", () => {
+            S.step = 2;
+            renderBooking();
+          })
+        : null,
+      nextButton
+    );
+
+    paintDays();
+    refreshReady();
+  }
+
+  /* ----- шаг 4: время ----- */
+
+  async function loadSlots(force = false) {
+    if (!S.day) return [];
+    const artistId = S.draft.artistId ?? null;
+    if (!force && S.slotsDate === S.day && S.slotsArtist === artistId) {
+      return S.slots;
+    }
+
+    const query = new URLSearchParams({ date: S.day });
+    if (artistId) query.set("artist_id", String(artistId));
+
+    const data = await api(`/api/slots?${query.toString()}`);
+    const list = Array.isArray(data?.slots) ? data.slots : [];
+
+    S.slots = list;
+    S.slotsDate = S.day;
+    S.slotsArtist = artistId;
+
+    if (S.time && !list.includes(S.time)) S.time = null;
+    return list;
+  }
+
+  async function showTimeStep() {
+    if (!S.day) {
+      S.step = 3;
+      return showDateStep();
+    }
+
+    const token = startView(
+      bookingHeader("Время"),
+      progress(4),
+      el("p", { class: "dim" }, "Смотрю свободное время…")
+    );
+
+    let slots;
+    try {
+      slots = await loadSlots();
+    } catch (error) {
+      if (!isCurrent(token) || S.step !== 4) return;
+      fail(error);
+      mount(
+        bookingHeader("Время"),
+        progress(4),
+        el("span", { class: "label" }, stepLabel(4)),
+        el("h1", {}, "Время не загрузилось"),
+        el("p", {}, error?.message || "Попробуйте ещё раз."),
+        el(
+          "div",
+          { class: "stack" },
+          btn("Повторить", "primary", () => renderBooking()),
+          btn("Назад", "ghost", () => {
+            S.step = 3;
+            renderBooking();
+          })
+        )
+      );
+      return;
+    }
+
+    if (!isCurrent(token) || S.step !== 4) return;
+    renderTimeStep(slots);
+  }
+
+  function renderTimeStep(slots) {
+    const list = (slots || []).filter(Boolean);
+    const timeNodes = [];
+    let nextButton = null;
+
+    function paintTimes() {
+      timeNodes.forEach(({ node, slot }) => {
+        const active = S.time === slot;
+        node.classList.toggle("is-active", active);
+        node.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+
+    function refreshReady() {
+      if (nextButton) nextButton.disabled = !S.time;
+    }
+
+    const times = list.length
+      ? el(
+          "div",
+          { class: "times" },
+          list.map((slot) => {
+            const node = el(
+              "button",
+              {
+                class: "time",
+                type: "button",
+                onClick: () => {
+                  haptic("light");
+                  S.time = slot;
+                  paintTimes();
+                  refreshReady();
+                },
+              },
+              slot
+            );
+            timeNodes.push({ node, slot });
+            return node;
+          })
+        )
+      : el("div", { class: "empty" }, "На этот день всё занято");
+
+    nextButton = btn(
+      "Далее",
+      "primary",
+      () => {
+        if (!S.time) return;
+        S.step = 5;
+        renderBooking();
+      },
+      { disabled: !S.time }
+    );
+
+    mount(
+      bookingHeader("Время"),
+      progress(4),
+      el("span", { class: "label" }, stepLabel(4)),
+      el("h1", {}, "Во сколько?"),
+      el(
+        "p",
+        {},
+        `${prettyDate(S.day)} · ${S.draft.artistName || "Мастер"}`
+      ),
+      times,
+      list.length
+        ? null
+        : btn("Выбрать другой день", "ghost", () => {
+            S.step = 3;
+            renderBooking();
+          }),
+      el("div", { class: "hr" }),
+      nextButton
+    );
+
+    paintTimes();
+    refreshReady();
+  }
+
+  /* ----- шаг 5: контакты ----- */
+
   function summaryCard() {
     const rows = [];
-    rows.push([
-      "Эскиз",
-      S.draft.sketch ? S.draft.sketch.title : "своя идея",
-    ]);
-    rows.push(["Мастер", S.draft.artistName || "—"]);
-    rows.push(["Когда", `${S.day}, ${S.time}`]);
+    rows.push(["Эскиз", S.draft.sketch ? S.draft.sketch.title : "своя идея"]);
+
+    if (!S.draft.sketch) {
+      const text = (S.draft.customText || "").trim();
+      if (text) {
+        rows.push(["Идея", text.length > 70 ? `${text.slice(0, 70)}…` : text]);
+      } else if (S.draft.uploadId) {
+        rows.push(["Идея", "референс прикреплён"]);
+      }
+    }
+
+    rows.push(["Мастер", S.draft.artistName || "любой свободный"]);
+    rows.push(["Когда", `${prettyDate(S.day)}, ${S.time || "—"}`]);
 
     return el(
       "div",
@@ -697,25 +1294,45 @@
     );
   }
 
-  function stepContacts() {
+  function showContactsStep() {
+    if (!S.day || !S.time) {
+      S.step = S.day ? 4 : 3;
+      return renderBooking();
+    }
+
+    const nameOk = () => (S.draft.name || "").trim().length >= 2;
+    const phoneOk = () => (S.draft.phone || "").replace(/\D/g, "").length >= 10;
+
+    let submitButton = null;
+    let sending = false;
+
+    function refreshReady() {
+      if (!submitButton || sending) return;
+      submitButton.disabled = !(nameOk() && phoneOk());
+    }
+
     const nameInput = el("input", {
       class: "input",
       placeholder: "Иван Петров",
-      value: S.draft.name || "",
+      autocomplete: "name",
       onInput: (event) => {
         S.draft.name = event.target.value;
+        refreshReady();
       },
     });
+    nameInput.value = S.draft.name || "";
 
     const phoneInput = el("input", {
       class: "input",
       placeholder: "+7 900 123-45-67",
       inputmode: "tel",
-      value: S.draft.phone || "",
+      autocomplete: "tel",
       onInput: (event) => {
         S.draft.phone = event.target.value;
+        refreshReady();
       },
     });
+    phoneInput.value = S.draft.phone || "";
 
     const commentInput = el("textarea", {
       class: "textarea",
@@ -726,73 +1343,88 @@
     });
     commentInput.value = S.draft.comment || "";
 
-    const ready =
-      S.draft.name.trim().length >= 2 &&
-      S.draft.phone.replace(/\D/g, "").length >= 10;
+    submitButton = btn(
+      "Записаться",
+      "primary",
+      async (event) => {
+        if (sending) return;
+        if (!nameOk() || !phoneOk()) {
+          toast("Укажите имя и телефон");
+          return;
+        }
 
-    let sending = false;
+        const target = event.currentTarget;
+        sending = true;
+        target.disabled = true;
+        target.textContent = "Отправляю…";
 
-    const submit = btn("Записаться", "primary", async (event) => {
-      if (sending) return;
-      sending = true;
-      event.target.disabled = true;
-      event.target.textContent = "Отправляю…";
-      try {
-        const payload = {
-          sketch_id: S.draft.sketch?.id || null,
-          artist_id: S.draft.artistId || null,
-          date: S.day,
-          time: S.time,
-          name: S.draft.name.trim(),
-          phone: S.draft.phone.trim(),
-          comment: S.draft.comment.trim(),
-          custom_text: S.draft.sketch ? "" : S.draft.customText.trim(),
-          upload_id: S.draft.uploadId,
-        };
-        const data = await api("/api/bookings", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        showSuccess(data);
-      } catch (error) {
-        fail(error);
-        sending = false;
-        event.target.disabled = false;
-        event.target.textContent = "Записаться";
-      }
-    }, { disabled: !ready });
+        try {
+          const payload = {
+            sketch_id: S.draft.sketch?.id ?? null,
+            artist_id: S.draft.artistId ?? null,
+            date: S.day,
+            time: S.time,
+            name: (S.draft.name || "").trim(),
+            phone: (S.draft.phone || "").trim(),
+            comment: (S.draft.comment || "").trim(),
+            custom_text: S.draft.sketch ? "" : (S.draft.customText || "").trim(),
+            // референс относится только к «своей идее»: для эскиза работа задана эскизом
+            upload_id: S.draft.sketch ? null : S.draft.uploadId || null,
+          };
+          const data = await api("/api/bookings", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          showSuccess(data);
+        } catch (error) {
+          fail(error);
+          sending = false;
+          target.textContent = "Записаться";
+          refreshReady();
+        }
+      },
+      { disabled: true }
+    );
 
     mount(
       bookingHeader("Подтверждение"),
-      progress(4),
-      el("span", { class: "label" }, "Шаг 4 из 4"),
+      progress(5),
+      el("span", { class: "label" }, stepLabel(5)),
       el("h1", {}, "Проверьте запись"),
       summaryCard(),
       el("div", { class: "hr" }),
       field("Имя", nameInput),
       field("Телефон", phoneInput),
       field("Комментарий", commentInput, "Необязательно"),
-      submit
+      submitButton
     );
+
+    refreshReady();
   }
 
   function showSuccess(data) {
+    const keepName = S.draft.name;
+    const keepPhone = S.draft.phone;
+
     S.draft = {
       sketch: null,
       customText: "",
       uploadId: null,
       uploadUrl: null,
-      name: S.draft.name,
-      phone: S.draft.phone,
+      artistId: null,
+      artistName: "",
+      name: keepName,
+      phone: keepPhone,
       comment: "",
     };
     S.step = 1;
-    S.day = null;
-    S.time = null;
-    S.slots = [];
-    S.freeArtists = [];
-    S.sketches = [];
+    S.artistIndex = 0;
+    S.masters = null;
+    S.mastersKey = "";
     S.days = null;
+    S.daysArtist = undefined;
+    resetSchedule();
+    S.sketches = [];
 
     mount(
       topbar(null),
@@ -801,9 +1433,15 @@
       el(
         "p",
         {},
-        `${data.label}, ${data.time}${data.artist ? " · мастер " + data.artist : ""}`
+        `${data.label || ""}${data.time ? `, ${data.time}` : ""}${
+          data.artist ? ` · мастер ${data.artist}` : ""
+        }`
       ),
-      el("div", { class: "card" }, el("p", {}, "Заявка ушла мастеру. Он подтвердит запись и напишет вам в Telegram.")),
+      el(
+        "div",
+        { class: "card" },
+        el("p", {}, "Заявка ушла мастеру. Он подтвердит запись и напишет вам в Telegram.")
+      ),
       el(
         "div",
         { class: "stack" },
@@ -817,11 +1455,13 @@
   /* ---------------- мои записи ---------------- */
 
   async function showMy() {
-    mount(topbar(showHome, "Мои записи"), el("p", { class: "dim" }, "Загружаю…"));
+    const token = startView(topbar(showHome, "Мои записи"), el("p", { class: "dim" }, "Загружаю…"));
     try {
       const data = await api("/api/bookings");
-      renderMy(data.items);
+      if (!isCurrent(token)) return;
+      renderMy(Array.isArray(data.items) ? data.items : []);
     } catch (error) {
+      if (!isCurrent(token)) return;
       fail(error);
       showHome();
     }
@@ -832,7 +1472,11 @@
       mount(
         topbar(showHome, "Мои записи"),
         el("h1", {}, "Мои записи"),
-        el("div", { class: "empty" }, "Пока нет записей. Выберите эскиз — и запишитесь на удобное время."),
+        el(
+          "div",
+          { class: "empty" },
+          "Пока нет записей. Выберите эскиз — и запишитесь на удобное время."
+        ),
         btn("Выбрать эскиз", "primary", () => showCatalog())
       );
       return;
@@ -877,9 +1521,17 @@
   async function cancelBooking(item) {
     const confirmed = await new Promise((resolve) => {
       try {
-        tg?.showConfirm?.(`Отменить запись №${item.id}?`, (ok) => resolve(Boolean(ok)));
+        if (tg?.showConfirm) {
+          tg.showConfirm(`Отменить запись №${item.id}?`, (ok) => resolve(Boolean(ok)));
+          return;
+        }
+        if (typeof window.confirm === "function") {
+          resolve(Boolean(window.confirm(`Отменить запись №${item.id}?`)));
+          return;
+        }
+        resolve(false);
       } catch (e) {
-        resolve(true);
+        resolve(false);
       }
     });
     if (!confirmed) return;

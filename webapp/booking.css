@@ -1,0 +1,172 @@
+/* TatuBot Mini App — стили потока записи (booking).
+   Подключается после styles.css и до admin.css. */
+
+/* ---------- шторка: прокрутка длинного содержимого ---------- */
+
+.sheet__body {
+  max-height: 86vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.sheet__head h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.sheet__head .btn {
+  flex: 0 0 auto;
+  width: auto;
+  white-space: nowrap;
+}
+
+/* ---------- галерея работ мастера ---------- */
+
+.portfolio {
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.sketch--static,
+.portfolio .sketch {
+  cursor: default;
+}
+
+.portfolio .sketch__body {
+  padding: 8px 10px 10px;
+}
+
+.portfolio .sketch__title {
+  font-size: 13px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.portfolio .sketch__media {
+  aspect-ratio: 1 / 1;
+}
+
+/* ---------- стили мастера в карусели ---------- */
+
+.master__styles {
+  flex-wrap: wrap;
+  overflow: visible;
+  margin-top: 10px;
+  padding-bottom: 0;
+}
+
+.chip--static {
+  cursor: default;
+  pointer-events: none;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+/* ---------- кнопка «Работы» / прочие кнопки в карусели ---------- */
+
+.master__works {
+  margin-top: 12px;
+}
+
+/* ---------- подсказка под формой выбора работы ---------- */
+
+.hint {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dim);
+  margin: 10px 0 14px;
+  min-height: 18px;
+}
+
+/* ---------- выбранный эскиз ---------- */
+
+.sketch.is-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sketch.is-selected .sketch__title {
+  color: var(--accent);
+}
+
+/* ---------- защита от вылезания за экран ---------- */
+
+.master__name,
+.master__comment,
+.sketch__title,
+.info-row span {
+  overflow-wrap: anywhere;
+}
+
+.portfolio img,
+.master__photo {
+  max-width: 100%;
+}
+
+/* шаг «контакты»: длинные подписи в карточке-сводке не растягивают экран */
+.card .info-row {
+  align-items: flex-start;
+}
+
+.card .info-row span:first-child {
+  flex: 0 0 auto;
+}
+
+.card .info-row span:last-child {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- мобильная вёрстка ---------- */
+
+@media (max-width: 390px) {
+  .sheet__head h2 {
+    font-size: 18px;
+  }
+
+  .sheet__body {
+    max-height: 88vh;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .portfolio {
+    gap: 8px;
+  }
+
+  .master__styles .chip {
+    font-size: 11px;
+    padding: 5px 9px;
+  }
+}
+
+@media (max-width: 340px) {
+  .portfolio {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .times {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pager__btn {
+    width: 46px;
+  }
+}
+
+/* горизонтальные ленты не должны тянуть страницу вбок */
+.chips,
+.days {
+  max-width: 100%;
+}

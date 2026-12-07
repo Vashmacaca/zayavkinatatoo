@@ -69,6 +69,24 @@ CREATE TABLE IF NOT EXISTS closed_days (
     reason  TEXT
 );
 
+-- Специализация мастера: какие стили он ведёт (фильтр мастеров в Mini App)
+CREATE TABLE IF NOT EXISTS artist_styles (
+    artist_id INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+    style_id  INTEGER NOT NULL REFERENCES styles(id)  ON DELETE CASCADE,
+    PRIMARY KEY (artist_id, style_id)
+);
+CREATE INDEX IF NOT EXISTS idx_artist_styles_style ON artist_styles(style_id);
+
+-- Портфолио мастера: уже сделанные работы (фото из бота или загруженные в Mini App)
+CREATE TABLE IF NOT EXISTS portfolio (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    artist_id  INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+    photo_id   TEXT NOT NULL,                     -- file_id Telegram или 'file:uploads/...'
+    title      TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_portfolio_artist ON portfolio(artist_id);
+
 -- Отдельные занятые часы: клиент записался по телефону, мастер занят и т.п.
 CREATE TABLE IF NOT EXISTS blocked_slots (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,

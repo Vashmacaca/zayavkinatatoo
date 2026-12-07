@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Iterable, Sequence
@@ -71,7 +72,37 @@ class Database:
             await self.conn.execute("ALTER TABLE artists ADD COLUMN photo_id TEXT")
             await self.conn.commit()
 
+        await self._ensure_artist_tg_id()
         await self._ensure_slot_uniqueness()
+
+    async def _ensure_artist_tg_id(self) -> None:
+        """Привязка мастера к Telegram: artists.tg_id + уникальный индекс.
+
+        Колонка нужна кабинету мастера и уведомлениям о заказах. Уникальный
+        индекс не даёт привязать одного человека к двум мастерам; создаём его
+        здесь, а не в schema.sql, потому что в старой базе колонки ещё нет.
+        Если в базе уже есть дубли tg_id, индекс не создаётся — приложение
+        продолжает работать, дубли дополнительно проверяет репозиторий.
+        """
+        columns = {
+            str(row["name"])
+            for row in await self.fetch_all("PRAGMA table_info(artists)")
+        }
+        if "tg_id" not in columns:
+            await self.conn.execute("ALTER TABLE artists ADD COLUMN tg_id INTEGER")
+            await self.conn.commit()
+            logger.info("Миграция: в artists добавлена колонка tg_id")
+
+        try:
+            await self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_artists_tg_id "
+                "ON artists(tg_id) WHERE tg_id IS NOT NULL"
+            )
+            await self.conn.commit()
+        except sqlite3.IntegrityError as exc:
+            logger.warning(
+                "Индекс idx_artists_tg_id не создан (в базе дубли tg_id): %s", exc
+            )
 
     async def _ensure_slot_uniqueness(self) -> None:
         """Убирает старые дубли записей и включает уникальность слотов.

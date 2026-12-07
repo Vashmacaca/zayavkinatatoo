@@ -439,6 +439,30 @@ body.adm-lock {
   line-height: 1.45;
 }
 
+/* inline-ошибка поля (Telegram ID мастера) */
+.adm-field__error {
+  display: none;
+  margin: 7px 0 0;
+  color: var(--red, #ff4b3e);
+  font-size: var(--font-sm, 13px);
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.adm-field__error.is-visible {
+  display: block;
+}
+
+.adm-field.has-error .adm-input {
+  border-color: rgba(255, 75, 62, 0.55);
+}
+
+.adm-field.has-error .adm-input:focus {
+  border-color: rgba(255, 75, 62, 0.8);
+  box-shadow: 0 0 0 3px var(--danger-soft, rgba(255, 75, 62, 0.12));
+}
+
 .adm-note {
   display: flex;
   align-items: flex-start;
@@ -1596,6 +1620,30 @@ body.adm-lock {
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+
+/* строка «Telegram ID» в карточке мастера */
+.adm-artist__tg {
+  margin-top: 8px;
+}
+
+.adm-artist__tg .adm-info-row {
+  align-items: center;
+  padding: 4px 0 0;
+  border-bottom: none;
+}
+
+.adm-artist__tg .adm-info-row__value {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.adm-artist__tg .adm-info-row.is-empty .adm-info-row__value {
+  color: var(--dim);
+  font-weight: 500;
+  letter-spacing: normal;
 }
 
 .adm-artist__styles {

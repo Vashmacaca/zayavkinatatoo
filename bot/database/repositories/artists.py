@@ -1,10 +1,23 @@
-"""Мастера студии: имя, комментарий, фото и специализация по стилям."""
+"""Мастера студии: имя, комментарий, фото, Telegram ID и специализация."""
 
 from __future__ import annotations
+
+import sqlite3
 
 import aiosqlite
 
 from bot.database.db import Database
+
+# Текст ошибки для API: показывается как 400
+TG_ID_TAKEN_TEXT = "Этот Telegram ID уже привязан к другому мастеру"
+
+
+class TgIdTakenError(ValueError):
+    """Telegram ID уже занят другим мастером.
+
+    Наследуется от ValueError: серверный слой обрабатывает её как 400
+    так же, как ошибки валидации.
+    """
 
 
 class ArtistRepository:
@@ -24,24 +37,49 @@ class ArtistRepository:
             "SELECT * FROM artists WHERE id = ?", (artist_id,)
         )
 
-    async def create(
-        self, name: str, comment: str = "", photo_id: str | None = None
-    ) -> int:
-        return await self.db.insert(
-            "INSERT INTO artists (name, comment, photo_id) VALUES (?, ?, ?)",
-            (name, comment, photo_id),
+    async def get_by_tg_id(self, tg_id: int) -> aiosqlite.Row | None:
+        """Мастер по Telegram ID (для кабинета в Mini App)."""
+        return await self.db.fetch_one(
+            "SELECT * FROM artists WHERE tg_id = ?", (int(tg_id),)
         )
+
+    async def create(
+        self,
+        name: str,
+        comment: str = "",
+        photo_id: str | None = None,
+        tg_id: int | None = None,
+    ) -> int:
+        if tg_id is not None:
+            await self._check_tg_id_free(tg_id)
+        try:
+            return await self.db.insert(
+                "INSERT INTO artists (name, comment, photo_id, tg_id) "
+                "VALUES (?, ?, ?, ?)",
+                (name, comment, photo_id, tg_id),
+            )
+        except sqlite3.IntegrityError:
+            # На случай гонки: уникальный индекс в базе тоже это проверяет
+            raise TgIdTakenError(TG_ID_TAKEN_TEXT) from None
 
     async def update(
         self,
         artist_id: int,
         name: str | None = None,
         comment: str | None = None,
+        tg_id: int | None = None,
     ) -> None:
+        """Обновляет поля мастера.
+
+        tg_id=None означает «не менять»; чтобы очистить привязку, вызывайте
+        set_tg_id(artist_id, None).
+        """
         if name is not None:
             await self.rename(artist_id, name)
         if comment is not None:
             await self.set_comment(artist_id, comment)
+        if tg_id is not None:
+            await self.set_tg_id(artist_id, tg_id)
 
     async def rename(self, artist_id: int, name: str) -> None:
         await self.db.execute(
@@ -57,6 +95,30 @@ class ArtistRepository:
         await self.db.execute(
             "UPDATE artists SET photo_id = ? WHERE id = ?", (photo_id, artist_id)
         )
+
+    async def set_tg_id(self, artist_id: int, tg_id: int | None) -> None:
+        """Привязывает мастера к Telegram ID или снимает привязку (None)."""
+        if tg_id is not None:
+            await self._check_tg_id_free(tg_id, exclude_id=artist_id)
+        try:
+            await self.db.execute(
+                "UPDATE artists SET tg_id = ? WHERE id = ?", (tg_id, artist_id)
+            )
+        except sqlite3.IntegrityError:
+            raise TgIdTakenError(TG_ID_TAKEN_TEXT) from None
+
+    async def _check_tg_id_free(
+        self, tg_id: int, exclude_id: int | None = None
+    ) -> None:
+        """Ошибка, если Telegram ID уже привязан к другому мастеру."""
+        row = await self.db.fetch_one(
+            "SELECT id FROM artists WHERE tg_id = ?", (int(tg_id),)
+        )
+        if row is None:
+            return
+        if exclude_id is not None and int(row["id"]) == int(exclude_id):
+            return
+        raise TgIdTakenError(TG_ID_TAKEN_TEXT)
 
     async def set_active(self, artist_id: int, active: bool) -> None:
         await self.db.execute(

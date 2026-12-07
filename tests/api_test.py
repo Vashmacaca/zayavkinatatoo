@@ -30,6 +30,10 @@ from bot.database.repositories import (  # noqa: E402
     SketchRepository,
     StyleRepository,
 )
+from bot.services.notifications import (  # noqa: E402
+    notify_artist_cancelled,
+    notify_artist_new_booking,
+)
 from server.app import create_app  # noqa: E402
 
 
@@ -820,9 +824,515 @@ async def run() -> None:
         check(response.status == 200, f"удаление стиля: {response.status}")
         check(await sketches.get(sketch2) is None, "эскиз удалённого стиля остался")
 
+        # ---------- кабинет мастера ----------
+
+        # 30. админ создаёт мастера с Telegram ID; id и tg_id видны в списке
+        artist_tg = 555001
+        response = await client.post(
+            "/api/admin/artists",
+            json={
+                "name": "Кабинет",
+                "comment": "кабинет мастера",
+                "tg_id": artist_tg,
+            },
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"мастер с tg_id: {response.status}")
+        cabinet_artist = (await response.json())["id"]
+
+        response = await client.get("/api/admin/artists", headers=admin_headers)
+        cabinet_item = next(
+            item
+            for item in (await response.json())["items"]
+            if item["id"] == cabinet_artist
+        )
+        check(
+            cabinet_item["tg_id"] == artist_tg,
+            f"tg_id не вернулся в списке: {cabinet_item['tg_id']!r}",
+        )
+        check(cabinet_item["name"] == "Кабинет", "имя мастера потерялось")
+
+        # занятый tg_id — понятная ошибка 400
+        response = await client.post(
+            "/api/admin/artists",
+            json={"name": "Дубль", "tg_id": artist_tg},
+            headers=admin_headers,
+        )
+        check(
+            response.status == 400,
+            f"занятый tg_id: ожидали 400, получили {response.status}",
+        )
+        error = await response.json()
+        check(
+            "Telegram" in error.get("error", ""),
+            f"непонятный текст ошибки занятого tg_id: {error}",
+        )
+
+        # неверный формат tg_id
+        for bad_tg in ("1123", "abc", 1234567890123456):
+            response = await client.post(
+                "/api/admin/artists",
+                json={"name": "Плохой TG", "tg_id": bad_tg},
+                headers=admin_headers,
+            )
+            check(
+                response.status == 400,
+                f"tg_id {bad_tg!r}: ожидали 400, получили {response.status}",
+            )
+
+        # мастер без Telegram ID тоже допустим
+        response = await client.post(
+            "/api/admin/artists",
+            json={"name": "Без телеграма"},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"мастер без tg_id: {response.status}")
+        second_artist = (await response.json())["id"]
+        response = await client.get("/api/admin/artists", headers=admin_headers)
+        second_item = next(
+            item
+            for item in (await response.json())["items"]
+            if item["id"] == second_artist
+        )
+        check(second_item["tg_id"] is None, "tg_id без привязки должен быть null")
+
+        # update: занятый tg_id другого мастера — 400, свой же — можно, null — снимает
+        response = await client.post(
+            f"/api/admin/artists/{second_artist}/update",
+            json={"tg_id": artist_tg},
+            headers=admin_headers,
+        )
+        check(
+            response.status == 400,
+            f"update занятым tg_id: ожидали 400, получили {response.status}",
+        )
+        response = await client.post(
+            f"/api/admin/artists/{cabinet_artist}/update",
+            json={"tg_id": artist_tg},
+            headers=admin_headers,
+        )
+        check(response.status == 200, "свой же tg_id не даёт сохранить мастеру")
+        response = await client.post(
+            f"/api/admin/artists/{second_artist}/update",
+            json={"tg_id": artist_tg - 1},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"update tg_id: {response.status}")
+        response = await client.post(
+            f"/api/admin/artists/{second_artist}/update",
+            json={"tg_id": None},
+            headers=admin_headers,
+        )
+        check(response.status == 200, "снятие tg_id не прошло")
+        response = await client.get("/api/admin/artists", headers=admin_headers)
+        cleared = next(
+            item
+            for item in (await response.json())["items"]
+            if item["id"] == second_artist
+        )
+        check(cleared["tg_id"] is None, "tg_id не снялся")
+
+        # второй мастер с Telegram ID: нужен для проверки «только своё»
+        other_tg = artist_tg + 10
+        response = await client.post(
+            f"/api/admin/artists/{second_artist}/update",
+            json={"tg_id": other_tg},
+            headers=admin_headers,
+        )
+        check(response.status == 200, "не удалось привязать второго мастера")
+        other_artist_headers = {
+            "X-Telegram-Init-Data": make_init_data(
+                {"id": other_tg, "first_name": "Второй"}, token
+            )
+        }
+
+        artist_headers = {
+            "X-Telegram-Init-Data": make_init_data(
+                {"id": artist_tg, "first_name": "Мастер", "username": "master"},
+                token,
+            )
+        }
+
+        # 31. bootstrap: мастер распознан, обычный клиент — нет
+        response = await client.get("/api/bootstrap", headers=artist_headers)
+        check(response.status == 200, f"bootstrap мастера: {response.status}")
+        artist_bootstrap = await response.json()
+        check(artist_bootstrap["is_artist"] is True, "мастер не распознан в bootstrap")
+        artist_card = artist_bootstrap["artist"]
+        check(
+            artist_card is not None and artist_card["id"] == cabinet_artist,
+            f"неверная карточка мастера: {artist_card}",
+        )
+        check(
+            {"id", "name", "comment", "photo_url", "styles"} <= set(artist_card),
+            "в карточке мастера не все поля",
+        )
+        check(artist_card["name"] == "Кабинет", "имя в карточке мастера неверное")
+
+        response = await client.get("/api/bootstrap", headers=headers)
+        client_bootstrap = await response.json()
+        check(
+            client_bootstrap["is_artist"] is False,
+            "обычный клиент стал мастером",
+        )
+        check(
+            client_bootstrap["artist"] is None,
+            "у обычного клиента появилась карточка мастера",
+        )
+
+        response = await client.get("/api/bootstrap", headers=other_artist_headers)
+        check(
+            (await response.json())["is_artist"] is True,
+            "второй мастер не распознан",
+        )
+
+        # 32. чужому пользователю кабинет недоступен (403)
+        for path in (
+            "/api/artist/overview",
+            "/api/artist/bookings",
+            "/api/artist/profile",
+            "/api/artist/portfolio",
+            "/api/artist/days",
+        ):
+            response = await client.get(path, headers=headers)
+            check(
+                response.status == 403,
+                f"{path}: ожидали 403, получили {response.status}",
+            )
+            body = await response.json()
+            check(body.get("error") == "forbidden", f"{path}: неверный текст 403")
+
+        for path, payload in (
+            ("/api/artist/bookings/1/status", {"status": "confirmed"}),
+            ("/api/artist/profile", {"name": "Хакер"}),
+            ("/api/artist/portfolio", {"upload_id": "0" * 32 + ".png"}),
+            ("/api/artist/days", {"date": date, "off": True}),
+        ):
+            response = await client.post(path, json=payload, headers=headers)
+            check(
+                response.status == 403,
+                f"POST {path}: ожидали 403, получили {response.status}",
+            )
+        response = await client.delete(
+            "/api/artist/portfolio/1", headers=headers
+        )
+        check(response.status == 403, "удаление работы чужим пользователем")
+
+        # 33. записи к мастеру и уведомление о новом заказе
+        response = await client.get(
+            f"/api/slots?date={date}&artist_id={cabinet_artist}", headers=headers
+        )
+        cabinet_slots = (await response.json())["slots"]
+        check(len(cabinet_slots) >= 3, "для кабинета мало свободных слотов")
+
+        cabinet_bookings = []
+        for index in range(3):
+            payload = {
+                "sketch_id": None,
+                "artist_id": cabinet_artist,
+                "date": date,
+                "time": cabinet_slots[index],
+                "name": "Клиент Кабинета",
+                "phone": "+7 900 000-00-00",
+                "custom_text": "Своя идея для кабинета мастера",
+            }
+            response = await client.post(
+                "/api/bookings", json=payload, headers=headers
+            )
+            check(response.status == 200, f"запись к мастеру: {response.status}")
+            cabinet_bookings.append((await response.json())["id"])
+        first_booking, second_booking, third_booking = cabinet_bookings
+
+        artist_messages = [
+            text
+            for kind, chat_id, text in stub.sent
+            if kind == "message" and chat_id == artist_tg
+        ]
+        check(
+            any("Новый заказ" in text for text in artist_messages),
+            "мастер не получил уведомление о новом заказе",
+        )
+        check(
+            any("Клиент Кабинета" in text for text in artist_messages),
+            "в уведомлении нет данных клиента",
+        )
+
+        # 34. список и статистика мастера
+        response = await client.get(
+            "/api/artist/bookings?status=all&limit=50", headers=artist_headers
+        )
+        check(response.status == 200, f"записи мастера: {response.status}")
+        cabinet_rows = (await response.json())["items"]
+        cabinet_ids = {row["id"] for row in cabinet_rows}
+        check(
+            set(cabinet_bookings) <= cabinet_ids,
+            "мастер не видит свои записи",
+        )
+        first_row = next(
+            row for row in cabinet_rows if row["id"] == first_booking
+        )
+        check(first_row["customer"] == "Клиент Кабинета", "потерялось имя клиента")
+        check(first_row["phone"] == "+7 900 000-00-00", "потерялся телефон")
+        check(first_row["status"] == "new", "неверный статус записи")
+        check(first_row["status_label"], "нет подписи статуса")
+        check(first_row["label"], "нет подписи даты")
+        check(first_row["is_custom"] is True, "своя идея не помечена")
+        check(
+            {"id", "date", "label", "time", "customer", "phone", "sketch",
+             "is_custom", "status", "status_label"} <= set(first_row),
+            "в записи мастера не все поля",
+        )
+
+        response = await client.get(
+            "/api/artist/bookings?status=new", headers=artist_headers
+        )
+        new_ids = {row["id"] for row in (await response.json())["items"]}
+        check(set(cabinet_bookings) <= new_ids, "фильтр статуса не работает")
+
+        response = await client.get(
+            "/api/artist/bookings?status=bad", headers=artist_headers
+        )
+        check(response.status == 400, "некорректный фильтр статуса принят")
+
+        response = await client.get("/api/artist/overview", headers=artist_headers)
+        check(response.status == 200, f"статистика мастера: {response.status}")
+        overview = await response.json()
+        check(overview["artist"]["id"] == cabinet_artist, "неверный мастер в статистике")
+        stats = overview["stats"]
+        for key in ("bookings_total", "by_status", "revenue_done", "upcoming"):
+            check(key in stats, f"в статистике нет {key}")
+        check(stats["bookings_total"] >= 3, "неверное число записей мастера")
+        check(stats["by_status"].get("new", 0) >= 3, "нет разбивки по статусам")
+        check(stats["upcoming"] >= 3, "неверное число ближайших записей")
+
+        # 35. статусы: только свои записи и только допустимые переходы
+        response = await client.post(
+            f"/api/artist/bookings/{first_booking}/status",
+            json={"status": "done"},
+            headers=artist_headers,
+        )
+        check(response.status == 400, f"new→done: ожидали 400, получили {response.status}")
+        response = await client.post(
+            f"/api/artist/bookings/{first_booking}/status",
+            json={"status": "cancelled"},
+            headers=artist_headers,
+        )
+        check(
+            response.status == 400,
+            f"недопустимый статус в кабинете: {response.status}",
+        )
+
+        # чужой мастер не может менять статус
+        response = await client.post(
+            f"/api/artist/bookings/{second_booking}/status",
+            json={"status": "confirmed"},
+            headers=other_artist_headers,
+        )
+        check(response.status == 400, "чужой мастер изменил статус записи")
+
+        response = await client.post(
+            f"/api/artist/bookings/{first_booking}/status",
+            json={"status": "confirmed"},
+            headers=artist_headers,
+        )
+        check(response.status == 200, f"new→confirmed: {response.status}")
+        check(
+            (await bookings.get(first_booking))["status"] == "confirmed",
+            "статус не сохранился",
+        )
+        response = await client.post(
+            f"/api/artist/bookings/{first_booking}/status",
+            json={"status": "done"},
+            headers=artist_headers,
+        )
+        check(response.status == 200, f"confirmed→done: {response.status}")
+        check(
+            (await bookings.get(first_booking))["status"] == "done",
+            "статус done не сохранился",
+        )
+        response = await client.post(
+            f"/api/artist/bookings/{first_booking}/status",
+            json={"status": "declined"},
+            headers=artist_headers,
+        )
+        check(response.status == 400, "done→declined должен быть отклонён")
+
+        response = await client.post(
+            f"/api/artist/bookings/{second_booking}/status",
+            json={"status": "declined"},
+            headers=artist_headers,
+        )
+        check(response.status == 200, f"new→declined: {response.status}")
+        check(
+            (await bookings.get(second_booking))["status"] == "declined",
+            "отклонение не сохранилось",
+        )
+
+        # 36. профиль: имя, комментарий, фото, стили
+        profile_upload = await upload_photo(client, artist_headers, "artist")
+        response = await client.get("/api/artist/profile", headers=artist_headers)
+        check(response.status == 200, f"профиль мастера: {response.status}")
+        profile = await response.json()
+        check(profile["artist"]["id"] == cabinet_artist, "чужой профиль в ответе")
+        check(
+            profile["artist"]["tg_id"] == artist_tg,
+            "в профиле неверный tg_id",
+        )
+        check(profile["artist"]["styles"] == [], "у нового мастера есть стили")
+        check(
+            any(style["id"] == style_id for style in profile["styles"]),
+            "в профиле нет справочника стилей",
+        )
+
+        response = await client.post(
+            "/api/artist/profile",
+            json={
+                "name": "Кабинет 2",
+                "comment": "новый комментарий",
+                "upload_id": profile_upload["upload_id"],
+                "style_ids": [style_id],
+            },
+            headers=artist_headers,
+        )
+        check(response.status == 200, f"сохранение профиля: {response.status}")
+        response = await client.get("/api/artist/profile", headers=artist_headers)
+        saved_profile = (await response.json())["artist"]
+        check(saved_profile["name"] == "Кабинет 2", "имя профиля не сохранилось")
+        check(
+            saved_profile["comment"] == "новый комментарий",
+            "комментарий профиля не сохранился",
+        )
+        check(saved_profile["photo_url"], "фото профиля не сохранилось")
+        check(
+            [style["id"] for style in saved_profile["styles"]] == [style_id],
+            "стили профиля не сохранились",
+        )
+        response = await client.get(saved_profile["photo_url"])
+        check(response.status == 200, "фото профиля не отдаётся")
+        await response.read()
+
+        # 37. портфолио мастера: add/list/delete, чужая работа не удаляется
+        work_upload = await upload_photo(client, artist_headers, "portfolio")
+        response = await client.post(
+            "/api/artist/portfolio",
+            json={"upload_id": work_upload["upload_id"], "title": "Работа мастера"},
+            headers=artist_headers,
+        )
+        check(response.status == 200, f"добавление работы: {response.status}")
+        work_id = (await response.json())["id"]
+
+        response = await client.get("/api/artist/portfolio", headers=artist_headers)
+        check(response.status == 200, f"портфолио мастера: {response.status}")
+        works = (await response.json())["items"]
+        check(
+            len(works) == 1
+            and works[0]["id"] == work_id
+            and works[0]["title"] == "Работа мастера",
+            "работа не попала в портфолио мастера",
+        )
+        response = await client.get(works[0]["photo_url"])
+        check(response.status == 200, "фото работы не отдаётся")
+        await response.read()
+
+        response = await client.delete(
+            f"/api/artist/portfolio/{work_id}", headers=other_artist_headers
+        )
+        check(response.status == 400, "чужой мастер удалил работу")
+
+        response = await client.delete(
+            f"/api/artist/portfolio/{work_id}", headers=artist_headers
+        )
+        check(response.status == 200, f"удаление работы: {response.status}")
+        response = await client.get("/api/artist/portfolio", headers=artist_headers)
+        check((await response.json())["items"] == [], "работа не удалилась")
+
+        # 38. выходные мастера
+        response = await client.get("/api/artist/days", headers=artist_headers)
+        check(response.status == 200, f"выходные мастера: {response.status}")
+        artist_days = (await response.json())["days"]
+        check(bool(artist_days), "нет дней для выходных мастера")
+        check(
+            all({"date", "label", "off"} <= set(item) for item in artist_days),
+            "неверный формат выходных мастера",
+        )
+        off_day = artist_days[0]["date"]
+        response = await client.post(
+            "/api/artist/days",
+            json={"date": off_day, "off": True},
+            headers=artist_headers,
+        )
+        check(response.status == 200, f"включение выходного: {response.status}")
+        response = await client.get("/api/artist/days", headers=artist_headers)
+        off_item = next(
+            item for item in (await response.json())["days"] if item["date"] == off_day
+        )
+        check(off_item["off"] is True, "выходной не включился")
+        response = await client.post(
+            "/api/artist/days",
+            json={"date": "2026-13-40", "off": True},
+            headers=artist_headers,
+        )
+        check(response.status == 400, "некорректная дата выходного принята")
+        response = await client.post(
+            "/api/artist/days",
+            json={"date": off_day, "off": False},
+            headers=artist_headers,
+        )
+        check(response.status == 200, "выходной не снимается")
+        response = await client.get("/api/artist/days", headers=artist_headers)
+        off_item = next(
+            item for item in (await response.json())["days"] if item["date"] == off_day
+        )
+        check(off_item["off"] is False, "выходной не снялся")
+
+        # 39. отмена клиентом — мастер получает уведомление
+        response = await client.post(
+            f"/api/bookings/{third_booking}/cancel", headers=headers
+        )
+        check(response.status == 200, f"отмена записи клиентом: {response.status}")
+        check(
+            (await bookings.get(third_booking))["status"] == "cancelled",
+            "запись не отменилась",
+        )
+        cancel_messages = [
+            text
+            for kind, chat_id, text in stub.sent
+            if kind == "message" and chat_id == artist_tg
+        ]
+        check(
+            any("отменён" in text for text in cancel_messages),
+            "мастер не получил уведомление об отмене",
+        )
+
+        # 40. уведомления безопасны: без tg_id и с недоступным ботом
+        class BrokenBot:
+            async def send_message(self, chat_id, text, **kwargs):  # noqa: ANN001
+                raise RuntimeError("бот недоступен")
+
+        sample_booking = {
+            "id": 0,
+            "date": date,
+            "time": cabinet_slots[0],
+            "customer_name": "Клиент",
+            "phone": "+7 900 000-00-00",
+            "is_custom": 1,
+            "comment": None,
+        }
+        await notify_artist_new_booking(
+            stub, {"id": 900, "tg_id": None}, sample_booking, None
+        )
+        await notify_artist_cancelled(stub, {"id": 900, "tg_id": None}, sample_booking)
+        await notify_artist_new_booking(
+            BrokenBot(), {"id": 901, "tg_id": artist_tg}, sample_booking, "Эскиз"
+        )
+        await notify_artist_cancelled(
+            BrokenBot(), {"id": 901, "tg_id": artist_tg}, sample_booking
+        )
+
         print(
             "✅ API OK: авторизация, каталог, слоты, мастера, запись, отмена, "
-            "загрузка, админка, стили, портфолио, валидация, график"
+            "загрузка, админка, стили, портфолио, валидация, график, "
+            "кабинет мастера, уведомления"
         )
     finally:
         await client.close()

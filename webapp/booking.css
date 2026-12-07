@@ -386,7 +386,7 @@ body.has-cta .toast {
   text-overflow: ellipsis;
 }
 
-/* выбранный эскиз на шаге 1 */
+/* подсветка выбранной карточки эскиза (резерв для шага мастера) */
 .sketch.is-selected {
   background: var(--accent-soft);
   border-color: var(--accent);
@@ -445,14 +445,32 @@ body.has-cta .toast {
   color: var(--accent);
 }
 
-/* сброс выбора эскиза («своя идея») */
-.reset-selection {
-  display: flex;
-  margin: calc(-1 * var(--space-1)) 0 var(--space-3);
+/* ================= «своя идея» прямо в каталоге ================= */
+
+@keyframes bk-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
-.reset-selection[hidden] {
-  display: none;
+.custom-idea {
+  margin-top: var(--space-4);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border);
+  animation: bk-reveal var(--motion-base) var(--ease-out);
+}
+
+.custom-idea .section-title {
+  margin-top: var(--space-3);
+}
+
+.custom-idea .hint {
+  margin-bottom: 0;
 }
 
 /* ================= формы ================= */
@@ -555,7 +573,7 @@ body.has-cta .toast {
   outline-offset: 2px;
 }
 
-/* ================= шаг 2: мастер ================= */
+/* ================= шаг 1: мастер ================= */
 
 .carousel {
   display: grid;
@@ -688,7 +706,7 @@ body.has-cta .toast {
   outline-offset: -4px;
 }
 
-/* ================= шаг 3: даты ================= */
+/* ================= шаг 2: дата и время — дни ================= */
 
 .days--dates .day {
   scroll-snap-align: start;
@@ -750,7 +768,33 @@ body.has-cta .toast {
   color: var(--muted);
 }
 
-/* ================= шаг 4: время ================= */
+/* ================= шаг 2: дата и время — свободное время ================= */
+
+/* блок времени появляется ниже дней, когда день выбран */
+.times-host {
+  margin-top: var(--space-3);
+  animation: bk-reveal var(--motion-base) var(--ease-out);
+}
+
+.times-note {
+  margin: 0;
+  font-size: var(--font-sm);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.times-note--error {
+  color: var(--red);
+}
+
+/* свежая порция слотов после смены дня — мягкое появление */
+.times--live {
+  animation: bk-reveal var(--motion-fast) var(--ease-out);
+}
+
+.times-retry {
+  margin-top: var(--space-3);
+}
 
 .time {
   display: grid;
@@ -767,7 +811,7 @@ body.has-cta .toast {
   animation: bk-slot-pop var(--motion-base) var(--ease-spring);
 }
 
-/* ================= шаг 5: сводка записи ================= */
+/* ================= шаг 3: сводка записи ================= */
 
 .summary {
   padding: var(--space-4);
@@ -1150,6 +1194,8 @@ body.has-cta .toast {
   .sketch__check,
   .pager__dot,
   .carousel__track,
+  .custom-idea,
+  .times-host,
   .success__check {
     transition: none;
     animation: none;
@@ -1160,7 +1206,8 @@ body.has-cta .toast {
   }
 
   .day.is-active,
-  .time.is-active {
+  .time.is-active,
+  .times--live {
     animation: none;
   }
 }

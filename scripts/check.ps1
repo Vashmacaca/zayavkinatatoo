@@ -24,7 +24,7 @@ python tests\race_test.py
 if ($LASTEXITCODE -ne 0) { $failed++ }
 
 Write-Host "== JS syntax ==" -ForegroundColor Cyan
-foreach ($file in @("webapp\app.js", "webapp\admin.js")) {
+foreach ($file in @("webapp\app.js", "webapp\admin.js", "webapp\artist.js")) {
     node --check $file
     if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "  $file - FAILED" -ForegroundColor Red }
     else { Write-Host "  $file - ok" -ForegroundColor Green }

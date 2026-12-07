@@ -14,17 +14,21 @@
   const sheetBody = document.getElementById("sheet-body");
   const toastEl = document.getElementById("toast");
 
-  /** Порядок записи: работа/своя идея → мастер → дата → время → контакты. */
-  const STEPS = 5;
+  /** Порядок записи: каталог (эскиз или своя идея) → мастер → дата и время → контакты. */
+  const STEPS = 3;
 
   const S = {
     salon: null,
     me: null,
     isAdmin: false,
+    isArtist: false,
+    artist: null,
     styles: [],
     sketches: [],
     artists: [],
     activeStyle: null,
+    /** Форма «своей идеи» раскрыта прямо в каталоге (отдельного шага больше нет). */
+    customOpen: false,
     step: 1,
     view: 0,
     masters: null,
@@ -122,10 +126,31 @@
     return node;
   }
 
+  /**
+   * Дети без «мусора» для replaceChildren: `null`, `undefined` и `false`
+   * превращаются в текстовый узел "null"/"undefined" — их отбрасываем.
+   * Пустые строки тоже не нужны: они дают невидимые текстовые узлы.
+   */
+  function cleanChildren(...children) {
+    const out = [];
+    for (const child of children.flat(Infinity)) {
+      if (child === null || child === undefined || child === false) continue;
+      if (typeof child === "string" && child.trim() === "") continue;
+      out.push(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return out;
+  }
+
+  /** replaceChildren, в который безопасно передавать условные узлы (`cond ? node : null`). */
+  function fill(target, ...children) {
+    target.replaceChildren(...cleanChildren(...children));
+    return target;
+  }
+
   /** Каждый mount() — новое «поколение» вьюхи, чтобы отсекать ответы устаревших запросов. */
   function mount(...children) {
     S.view += 1;
-    root.replaceChildren(...children.flat(Infinity));
+    fill(root, ...children);
     // Фиксированная CTA-панель: резервируем место под неё и поднимаем тост выше.
     const hasCta = Boolean(root.querySelector(".cta"));
     root.classList.toggle("has-cta", hasCta);
@@ -176,9 +201,9 @@
 
   const stepLabel = (step) => `Шаг ${step} из ${STEPS}`;
 
-  const STEP_TITLES = ["Работа", "Мастер", "Дата", "Время", "Контакты"];
+  const STEP_TITLES = ["Мастер", "Дата и время", "Контакты"];
 
-  /** Прогресс записи: 5 сегментов + подпись «Шаг N из 5» и название шага. */
+  /** Прогресс записи: 3 сегмента + подпись «Шаг N из 3» и название шага. */
   function stepBar(step) {
     const current = Math.min(Math.max(step, 1), STEPS);
     const marks = [];
@@ -322,8 +347,8 @@
   }
 
   /**
-   * Карточка эскиза — общая для каталога, шага 1 и галереи работ.
-   * selected/check — визуальное состояние выбранного эскиза на шаге 1.
+   * Карточка эскиза — общая для каталога и галереи работ.
+   * selected/check — необязательная подсветка выбранной карточки.
    */
   function sketchCard(item, options = {}) {
     const classes = ["sketch"];
@@ -465,6 +490,8 @@
       S.styles = Array.isArray(data.styles) ? data.styles : [];
       S.artists = Array.isArray(data.artists) ? data.artists : [];
       S.isAdmin = Boolean(data.is_admin);
+      S.isArtist = Boolean(data.is_artist);
+      S.artist = data.artist || null;
       if (!S.draft.name) S.draft.name = data.me?.first_name || "";
       showHome();
     } catch (error) {
@@ -480,6 +507,9 @@
 
   function showHome() {
     const secondary = [btn("Мои записи", "ghost", () => showMy())];
+    if (S.isArtist) {
+      secondary.push(btn("👤 Кабинет мастера", "ghost", () => openArtist()));
+    }
     if (S.isAdmin) secondary.push(btn("🛠 Админка", "ghost", () => openAdmin()));
 
     const salon = infoCard();
@@ -518,6 +548,21 @@
     toast("Админка ещё не подключена");
   }
 
+  /** Кабинет мастера: отдельный слой из artist.js. Если его ещё нет — вежливый тост. */
+  function openArtist() {
+    const cabinet = window.TatuArtist;
+    if (cabinet && typeof cabinet.open === "function") {
+      try {
+        cabinet.open();
+        return;
+      } catch (error) {
+        fail(error);
+        return;
+      }
+    }
+    toast("Кабинет мастера ещё не подключён");
+  }
+
   /* ---------------- каталог ---------------- */
 
   async function showCatalog() {
@@ -547,6 +592,118 @@
 
     if (!isCurrent(token)) return;
     renderCatalog();
+  }
+
+  /** «Своя идея» готова к продолжению: описание от 10 символов или прикреплённый референс. */
+  function customIdeaReady() {
+    return (
+      (S.draft.customText || "").trim().length >= 10 || Boolean(S.draft.uploadId)
+    );
+  }
+
+  /**
+   * Форма «своей идеи» — раскрывается прямо в каталоге «Эскизы».
+   * Возвращает узел и поле описания (нужно для фокуса после раскрытия).
+   */
+  function customIdeaForm(sync) {
+    const counter = el("span", { class: "field__count" }, "");
+    const hint = el("p", { class: "hint", role: "status" }, "");
+
+    function updateHint() {
+      const length = (S.draft.customText || "").trim().length;
+      counter.textContent = `${Math.min(length, 999)}/10`;
+      counter.classList.toggle("is-ok", length >= 10);
+
+      let text =
+        "Опишите идею своими словами (от 10 символов) — можно прикрепить референс.";
+      if (length >= 10) text = "Описания достаточно — жмите «Далее».";
+      else if (S.draft.uploadId) text = "Референс прикреплён — можно продолжать.";
+      hint.textContent = text;
+      hint.classList.toggle("is-ready", customIdeaReady());
+    }
+
+    const textarea = el("textarea", {
+      class: "textarea",
+      rows: "4",
+      placeholder: "Сюжет, стиль, размер и место на теле",
+      onInput: (event) => {
+        S.draft.customText = event.target.value;
+        updateHint();
+        sync?.();
+      },
+    });
+    textarea.value = S.draft.customText || "";
+
+    const uploadVisual = () =>
+      S.draft.uploadUrl
+        ? el("img", { src: S.draft.uploadUrl, alt: "Референс" })
+        : el("span", { class: "upload__icon", "aria-hidden": "true" }, "📷");
+
+    const uploadPreview = el("div", { class: "upload__preview" }, uploadVisual());
+    const uploadTitle = el(
+      "span",
+      { class: "upload__title" },
+      S.draft.uploadUrl ? "Референс прикреплён" : "Прикрепить референс"
+    );
+    const uploadHint = el(
+      "span",
+      { class: "upload__hint" },
+      S.draft.uploadUrl ? "Нажмите, чтобы заменить" : "Фото идеи или пример — по желанию"
+    );
+
+    const fileInput = el("input", {
+      type: "file",
+      accept: "image/*",
+      hidden: true,
+      onChange: async (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        try {
+          const form = new FormData();
+          form.append("photo", file);
+          const data = await api("/api/upload", { method: "POST", body: form });
+          S.draft.uploadId = data.upload_id;
+          S.draft.uploadUrl = data.url;
+          fill(uploadPreview, uploadVisual());
+          uploadLabel.classList.add("is-filled");
+          uploadTitle.textContent = "Референс прикреплён";
+          uploadHint.textContent = "Нажмите, чтобы заменить";
+          event.target.value = "";
+          toast("Референс прикреплён", "ok");
+          updateHint();
+          sync?.();
+        } catch (error) {
+          fail(error);
+        }
+      },
+    });
+
+    const uploadLabel = el(
+      "label",
+      { class: `upload ${S.draft.uploadUrl ? "is-filled" : ""}`.trim() },
+      uploadPreview,
+      el("span", { class: "upload__text" }, uploadTitle, uploadHint),
+      fileInput
+    );
+
+    const descField = field(
+      "Описание",
+      textarea,
+      "Минимум 10 символов: сюжет, стиль, размер, место на теле."
+    );
+    descField.append(el("div", { class: "field__foot" }, counter));
+
+    const node = el(
+      "section",
+      { class: "custom-idea" },
+      el("h2", { class: "section-title" }, "Своя идея"),
+      descField,
+      field("Референс", uploadLabel),
+      hint
+    );
+
+    updateHint();
+    return { node, textarea };
   }
 
   function renderCatalog() {
@@ -604,6 +761,45 @@
           "Выберите другой стиль — или опишите свою идею, и мы подберём мастера."
         );
 
+    let nextButton = null;
+
+    function refreshReady() {
+      if (nextButton) nextButton.disabled = !customIdeaReady();
+    }
+
+    const custom = S.customOpen ? customIdeaForm(refreshReady) : null;
+
+    /** «Далее» из каталога: своя идея уже выбрана, идём на шаг мастера. */
+    function startCustomBooking() {
+      if (!customIdeaReady()) return;
+      setSketch(null);
+      S.customOpen = false;
+      S.step = 1;
+      renderBooking();
+    }
+
+    const actions = [];
+    if (S.customOpen) {
+      nextButton = btn("Далее", "primary", startCustomBooking, {
+        disabled: !customIdeaReady(),
+      });
+      actions.push(nextButton);
+      actions.push(
+        btn("Свернуть", "ghost", () => {
+          S.customOpen = false;
+          renderCatalog();
+        })
+      );
+    } else {
+      actions.push(
+        btn("Своя идея", "ghost", () => {
+          S.customOpen = true;
+          wantCustomFocus = true;
+          renderCatalog();
+        })
+      );
+    }
+
     mount(
       topbar(showHome, "Каталог"),
       el(
@@ -614,22 +810,29 @@
       ),
       chips,
       grid,
-      cta(
-        btn("Своя идея", "ghost", () => {
-          setSketch(null);
-          S.step = 1;
-          wantCustomFocus = true;
-          renderBooking();
-        })
-      )
+      custom ? custom.node : null,
+      cta(...actions)
     );
+
+    if (wantCustomFocus) {
+      wantCustomFocus = false;
+      if (custom) {
+        try {
+          custom.textarea.focus({ preventScroll: true });
+          custom.textarea.scrollIntoView({ block: "center", behavior: "smooth" });
+        } catch (e) {
+          /* ignore */
+        }
+      }
+    }
   }
 
   function openSketch(item) {
     haptic("light");
     const available = item.status === "available";
 
-    sheetBody.replaceChildren(
+    fill(
+      sheetBody,
       el("div", { class: "sheet__grab" }),
       el(
         "div",
@@ -669,7 +872,8 @@
           ? btn("Записаться на этот эскиз", "primary", () => {
               setSketch(item);
               closeSheet();
-              S.step = 2;
+              S.customOpen = false;
+              S.step = 1;
               renderBooking();
             })
           : btn("Эскиз занят", "ghost", () => {}, { disabled: true })
@@ -705,19 +909,27 @@
   }
 
   function renderBooking() {
-    if (S.step === 1) return showSketchStep();
-    if (S.step === 2) return showMasterStep();
-    if (S.step === 3) return showDateStep();
-    if (S.step === 4) return showTimeStep();
+    if (S.step === 1) return showMasterStep();
+    if (S.step === 2) return showDateStep();
     return showContactsStep();
   }
 
   /**
-   * Возврат в каталог «Эскизы»: выбранный эскиз сбрасываем (иначе шаг 1 покажет
-   * старую подсветку и активную «Далее»), кэш каталога `S.sketches` не трогаем.
+   * Возврат в каталог «Эскизы»: выбранный эскиз сбрасываем (иначе шаг мастера
+   * покажет старый выбор), кэш каталога `S.sketches` не трогаем. Если запись
+   * начиналась со «своей идеи» — форма снова раскрывается с введённым текстом.
    */
   function backToCatalog() {
+    const hadSketch = Boolean(S.draft.sketch);
     setSketch(null);
+    if (hadSketch) {
+      S.customOpen = false;
+      S.draft.customText = "";
+      S.draft.uploadId = null;
+      S.draft.uploadUrl = null;
+    } else if (customIdeaReady()) {
+      S.customOpen = true;
+    }
     S.step = 1;
     S.artistIndex = 0;
     showCatalog();
@@ -725,12 +937,7 @@
 
   function bookingHeader(title) {
     return topbar(() => {
-      // Шаг 2 с выбранным эскизом: «←» ведёт сразу в каталог, минуя шаг «Что будем бить?».
-      if (S.step === 2 && S.draft.sketch) {
-        backToCatalog();
-        return;
-      }
-      // Шаг 1 — в каталог (как раньше).
+      // Шаг 1 (мастер) — обратно в каталог со сбросом выбора.
       if (S.step <= 1) {
         backToCatalog();
         return;
@@ -740,280 +947,7 @@
     }, title);
   }
 
-  /* ----- шаг 1: эскиз или своя идея ----- */
-
-  async function showSketchStep() {
-    const token = startView(
-      bookingHeader("Запись"),
-      stepBar(1),
-      el(
-        "div",
-        { class: "page-head" },
-        el("h1", {}, "Что будем бить?"),
-        el(
-          "p",
-          {},
-          "Сначала работа: готовый эскиз или своя идея. Мастер подберётся по стилю эскиза."
-        )
-      ),
-      skeleton("grid"),
-      el("p", { class: "loading-note dim" }, "Загружаю эскизы…")
-    );
-
-    if (!S.sketches.length) {
-      try {
-        const data = await api("/api/sketches");
-        if (!isCurrent(token) || S.step !== 1) return;
-        S.sketches = Array.isArray(data.items) ? data.items : [];
-      } catch (error) {
-        if (!isCurrent(token) || S.step !== 1) return;
-        fail(error);
-        mount(
-          bookingHeader("Запись"),
-          stepBar(1),
-          el(
-            "div",
-            { class: "page-head" },
-            el("h1", {}, "Эскизы не загрузились"),
-            el("p", {}, error?.message || "Попробуйте ещё раз.")
-          ),
-          el(
-            "div",
-            { class: "stack" },
-            btn("Повторить", "primary", () => showSketchStep()),
-            btn("Можно своими словами", "ghost", () => {
-              renderSketchStep();
-            })
-          )
-        );
-        return;
-      }
-    }
-
-    if (!isCurrent(token) || S.step !== 1) return;
-    renderSketchStep();
-  }
-
-  function renderSketchStep() {
-    const available = S.sketches.filter((item) => item.status === "available");
-
-    let nextButton = null;
-
-    function isReady() {
-      return (
-        Boolean(S.draft.sketch) ||
-        (S.draft.customText || "").trim().length >= 10 ||
-        Boolean(S.draft.uploadId)
-      );
-    }
-
-    function refreshReady() {
-      if (nextButton) nextButton.disabled = !isReady();
-    }
-
-    const counter = el("span", { class: "field__count" }, "");
-    const hint = el("p", { class: "hint", role: "status" }, "");
-
-    function updateHint() {
-      const length = (S.draft.customText || "").trim().length;
-      counter.textContent = `${Math.min(length, 999)}/10`;
-      counter.classList.toggle("is-ok", length >= 10);
-
-      let text =
-        "Выберите эскиз или опишите идею своими словами (от 10 символов), можно прикрепить референс.";
-      if (S.draft.sketch) {
-        text = `Выбран эскиз «${S.draft.sketch.title}».`;
-      } else if (length >= 10) {
-        text = "Описания достаточно — жмите «Далее».";
-      } else if (S.draft.uploadId) {
-        text = "Референс прикреплён — можно продолжать.";
-      }
-      hint.textContent = text;
-      hint.classList.toggle("is-ready", isReady());
-    }
-
-    const cards = [];
-
-    function paintCards() {
-      cards.forEach(({ node, item }) => {
-        const selected = S.draft.sketch?.id === item.id;
-        node.classList.toggle("is-selected", selected);
-        node.setAttribute("aria-pressed", selected ? "true" : "false");
-      });
-    }
-
-    /** Единая синхронизация подсветки, подписи и кнопки «Далее» с текущим выбором. */
-    function syncSelection() {
-      paintCards();
-      refreshReady();
-      updateHint();
-      resetWrap.hidden = !S.draft.sketch;
-    }
-
-    const grid = available.length
-      ? el(
-          "div",
-          { class: "grid" },
-          available.map((item) => {
-            const node = sketchCard(item, {
-              onClick: () => {
-                haptic("light");
-                // Повторный тап по уже выбранному эскизу НЕ снимает выбор:
-                // сбросить его можно только другим эскизом или кнопкой «своя идея».
-                setSketch(item);
-                syncSelection();
-              },
-              selected: S.draft.sketch?.id === item.id,
-              check: true,
-            });
-            cards.push({ node, item });
-            return node;
-          })
-        )
-      : emptyState(
-          "🎨",
-          "Свободных эскизов нет",
-          "Опишите свою идею ниже — мастер подберётся по описанию."
-        );
-
-    const textarea = el("textarea", {
-      class: "textarea",
-      rows: "4",
-      placeholder: "Сюжет, стиль, размер и место на теле",
-      onInput: (event) => {
-        S.draft.customText = event.target.value;
-        refreshReady();
-        updateHint();
-      },
-    });
-    textarea.value = S.draft.customText || "";
-
-    const uploadVisual = () =>
-      S.draft.uploadUrl
-        ? el("img", { src: S.draft.uploadUrl, alt: "Референс" })
-        : el("span", { class: "upload__icon", "aria-hidden": "true" }, "📷");
-
-    const uploadPreview = el("div", { class: "upload__preview" }, uploadVisual());
-    const uploadTitle = el(
-      "span",
-      { class: "upload__title" },
-      S.draft.uploadUrl ? "Референс прикреплён" : "Прикрепить референс"
-    );
-    const uploadHint = el(
-      "span",
-      { class: "upload__hint" },
-      S.draft.uploadUrl ? "Нажмите, чтобы заменить" : "Фото идеи или пример — по желанию"
-    );
-
-    const fileInput = el("input", {
-      type: "file",
-      accept: "image/*",
-      hidden: true,
-      onChange: async (event) => {
-        const file = event.target.files?.[0];
-        if (!file) return;
-        try {
-          const form = new FormData();
-          form.append("photo", file);
-          const data = await api("/api/upload", { method: "POST", body: form });
-          S.draft.uploadId = data.upload_id;
-          S.draft.uploadUrl = data.url;
-          uploadPreview.replaceChildren(uploadVisual());
-          uploadLabel.classList.add("is-filled");
-          uploadTitle.textContent = "Референс прикреплён";
-          uploadHint.textContent = "Нажмите, чтобы заменить";
-          event.target.value = "";
-          toast("Референс прикреплён", "ok");
-          refreshReady();
-          updateHint();
-        } catch (error) {
-          fail(error);
-        }
-      },
-    });
-
-    const uploadLabel = el(
-      "label",
-      { class: `upload ${S.draft.uploadUrl ? "is-filled" : ""}`.trim() },
-      uploadPreview,
-      el("span", { class: "upload__text" }, uploadTitle, uploadHint),
-      fileInput
-    );
-
-    // «Своя идея» — единственный способ снять выбор с эскиза, кроме выбора другого.
-    // Видна только когда эскиз выбран, чтобы не занимать место в пустом состоянии.
-    const resetWrap = el(
-      "div",
-      { class: "reset-selection", hidden: true },
-      btn(
-        "Выбрать свою идею",
-        "ghost",
-        () => {
-          setSketch(null);
-          syncSelection();
-        },
-        { small: true }
-      )
-    );
-
-    nextButton = btn(
-      "Далее",
-      "primary",
-      () => {
-        if (!isReady()) return;
-        S.step = 2;
-        renderBooking();
-      },
-      { disabled: true }
-    );
-
-    const descField = field(
-      "Описание",
-      textarea,
-      "Минимум 10 символов: сюжет, стиль, размер, место на теле."
-    );
-    descField.append(el("div", { class: "field__foot" }, counter));
-
-    mount(
-      bookingHeader("Запись"),
-      stepBar(1),
-      el(
-        "div",
-        { class: "page-head" },
-        el("h1", {}, "Что будем бить?"),
-        el(
-          "p",
-          {},
-          "Сначала работа: готовый эскиз или своя идея. Мастер подберётся по стилю эскиза."
-        )
-      ),
-      el("h2", { class: "section-title" }, "Готовый эскиз"),
-      grid,
-      el("div", { class: "hr" }),
-      el("h2", { class: "section-title" }, "Своя идея"),
-      resetWrap,
-      descField,
-      field("Референс", uploadLabel),
-      hint,
-      cta(nextButton)
-    );
-
-    // После рендера сразу отражаем реальное состояние: подсветка выбранного эскиза,
-    // активная «Далее», подпись-подсказка и видимость сброса выбора.
-    syncSelection();
-
-    if (wantCustomFocus) {
-      wantCustomFocus = false;
-      try {
-        textarea.focus({ preventScroll: true });
-        textarea.scrollIntoView({ block: "center", behavior: "smooth" });
-      } catch (e) {
-        /* ignore */
-      }
-    }
-  }
-
-  /* ----- шаг 2: мастер ----- */
+  /* ----- шаг 1: мастер ----- */
 
   function mastersKey() {
     const styleId = S.draft.sketch?.style_id;
@@ -1049,7 +983,7 @@
   async function showMasterStep() {
     const token = startView(
       bookingHeader("Мастер"),
-      stepBar(2),
+      stepBar(1),
       el(
         "div",
         { class: "page-head" },
@@ -1064,11 +998,11 @@
     try {
       list = await loadMasters();
     } catch (error) {
-      if (!isCurrent(token) || S.step !== 2) return;
+      if (!isCurrent(token) || S.step !== 1) return;
       fail(error);
       mount(
         bookingHeader("Мастер"),
-        stepBar(2),
+        stepBar(1),
         el(
           "div",
           { class: "page-head" },
@@ -1087,15 +1021,14 @@
             }
           }),
           btn("Назад", "ghost", () => {
-            S.step = 1;
-            renderBooking();
+            backToCatalog();
           })
         )
       );
       return;
     }
 
-    if (!isCurrent(token) || S.step !== 2) return;
+    if (!isCurrent(token) || S.step !== 1) return;
     renderMasterStep(list);
   }
 
@@ -1114,7 +1047,7 @@
     S.draft.artistId = artist.id;
     S.draft.artistName = artist.name;
     if (changed) resetSchedule();
-    S.step = 3;
+    S.step = 2;
     renderBooking();
   }
 
@@ -1125,7 +1058,7 @@
 
     mount(
       bookingHeader("Мастер"),
-      stepBar(2),
+      stepBar(1),
       el(
         "div",
         { class: "page-head" },
@@ -1227,7 +1160,7 @@
 
     mount(
       bookingHeader("Мастер"),
-      stepBar(2),
+      stepBar(1),
       el(
         "div",
         { class: "page-head" },
@@ -1335,7 +1268,8 @@
         el("button", { class: "btn btn--ghost btn--small", type: "button", onClick: closeSheet }, "Закрыть")
       );
 
-    sheetBody.replaceChildren(
+    fill(
+      sheetBody,
       el("div", { class: "sheet__grab" }),
       header("Работы"),
       el(
@@ -1376,10 +1310,10 @@
         )
       : emptyState("🖼", "Пока нет работ", `Работы мастера ${artist.name} скоро появятся.`);
 
-    sheetBody.replaceChildren(el("div", { class: "sheet__grab" }), header("Работы"), content);
+    fill(sheetBody, el("div", { class: "sheet__grab" }), header("Работы"), content);
   }
 
-  /* ----- шаг 3: дата ----- */
+  /* ----- шаг 2: дата и время ----- */
 
   async function loadDays(force = false) {
     const artistId = S.draft.artistId ?? null;
@@ -1401,10 +1335,34 @@
     return list;
   }
 
+  async function loadSlots(force = false) {
+    if (!S.day) return [];
+    const date = S.day;
+    const artistId = S.draft.artistId ?? null;
+    if (!force && S.slotsDate === date && S.slotsArtist === artistId) {
+      return S.slots;
+    }
+
+    const query = new URLSearchParams({ date });
+    if (artistId) query.set("artist_id", String(artistId));
+
+    const data = await api(`/api/slots?${query.toString()}`);
+    const list = Array.isArray(data?.slots) ? data.slots : [];
+
+    // Пока шёл запрос, день могли сменить — свежий кэш не затираем.
+    if (S.day === date && (S.draft.artistId ?? null) === artistId) {
+      S.slots = list;
+      S.slotsDate = date;
+      S.slotsArtist = artistId;
+      if (S.time && !list.includes(S.time)) S.time = null;
+    }
+    return list;
+  }
+
   async function showDateStep() {
     const token = startView(
-      bookingHeader("Дата"),
-      stepBar(3),
+      bookingHeader("Дата и время"),
+      stepBar(2),
       el(
         "div",
         { class: "page-head" },
@@ -1419,11 +1377,11 @@
     try {
       days = await loadDays();
     } catch (error) {
-      if (!isCurrent(token) || S.step !== 3) return;
+      if (!isCurrent(token) || S.step !== 2) return;
       fail(error);
       mount(
-        bookingHeader("Дата"),
-        stepBar(3),
+        bookingHeader("Дата и время"),
+        stepBar(2),
         el(
           "div",
           { class: "page-head" },
@@ -1435,7 +1393,7 @@
           { class: "stack" },
           btn("Повторить", "primary", () => renderBooking()),
           btn("Назад", "ghost", () => {
-            S.step = 2;
+            S.step = 1;
             renderBooking();
           })
         )
@@ -1443,7 +1401,7 @@
       return;
     }
 
-    if (!isCurrent(token) || S.step !== 3) return;
+    if (!isCurrent(token) || S.step !== 2) return;
     renderDateStep(days);
   }
 
@@ -1461,10 +1419,20 @@
     return day?.long || day?.label || date || "—";
   }
 
+  /**
+   * Дата и время одним экраном: выбрали день — ниже появилось свободное время
+   * этого дня. Пока день не выбран, времени нет и «Далее» неактивна.
+   */
   function renderDateStep(days) {
     const list = (days || []).filter(Boolean);
+    // Поколение вьюхи: фиксируем после mount(), иначе ответ слотов придёт «не в ту» вьюху.
+    let generation = S.view;
     const dayNodes = [];
+    let timeNodes = [];
     let nextButton = null;
+    let slotsSeq = 0;
+    let slotsBusy = false;
+    let slotsError = null;
 
     function paintDays() {
       dayNodes.forEach(({ node, day }) => {
@@ -1473,170 +1441,6 @@
         node.setAttribute("aria-pressed", active ? "true" : "false");
       });
     }
-
-    function refreshReady() {
-      if (nextButton) nextButton.disabled = !S.day;
-    }
-
-    const dayChips = el(
-      "div",
-      { class: "days days--dates", role: "group", "aria-label": "Выберите день" },
-      list.map((day) => {
-        const parts = dayParts(day);
-        const node = el(
-          "button",
-          {
-            class: `day ${day.available ? "day--free" : "day--busy"}`,
-            type: "button",
-            disabled: !day.available,
-            "aria-pressed": S.day === day.date ? "true" : "false",
-            "aria-label": [parts.date, parts.weekday, day.available ? "есть места" : "нет мест"]
-              .filter(Boolean)
-              .join(", "),
-            onClick: () => {
-              haptic("light");
-              if (S.day !== day.date) {
-                S.day = day.date;
-                S.time = null;
-                S.slots = [];
-                S.slotsDate = null;
-                S.slotsArtist = undefined;
-              }
-              paintDays();
-              refreshReady();
-            },
-          },
-          el("span", { class: "day__weekday" }, parts.weekday),
-          el("span", { class: "day__date" }, parts.date),
-          day.available ? null : el("span", { class: "day__note" }, "нет мест")
-        );
-        dayNodes.push({ node, day });
-        return node;
-      })
-    );
-
-    const nothingFree = list.length ? !list.some((day) => day.available) : true;
-
-    nextButton = btn(
-      "Далее",
-      "primary",
-      () => {
-        if (!S.day) return;
-        S.step = 4;
-        renderBooking();
-      },
-      { disabled: !S.day }
-    );
-
-    mount(
-      bookingHeader("Дата"),
-      stepBar(3),
-      el(
-        "div",
-        { class: "page-head" },
-        el("h1", {}, "Когда удобно?"),
-        el("p", {}, `${S.draft.artistName || "Мастер"} · выберите день`)
-      ),
-      dayChips,
-      nothingFree
-        ? emptyState(
-            "📅",
-            "Свободных дней нет",
-            "Попробуйте другого мастера — или напишите нам в Telegram."
-          )
-        : null,
-      el("div", { class: "hr" }),
-      nothingFree
-        ? btn("Выбрать другого мастера", "ghost", () => {
-            S.step = 2;
-            renderBooking();
-          })
-        : null,
-      cta(nextButton)
-    );
-
-    paintDays();
-    refreshReady();
-  }
-
-  /* ----- шаг 4: время ----- */
-
-  async function loadSlots(force = false) {
-    if (!S.day) return [];
-    const artistId = S.draft.artistId ?? null;
-    if (!force && S.slotsDate === S.day && S.slotsArtist === artistId) {
-      return S.slots;
-    }
-
-    const query = new URLSearchParams({ date: S.day });
-    if (artistId) query.set("artist_id", String(artistId));
-
-    const data = await api(`/api/slots?${query.toString()}`);
-    const list = Array.isArray(data?.slots) ? data.slots : [];
-
-    S.slots = list;
-    S.slotsDate = S.day;
-    S.slotsArtist = artistId;
-
-    if (S.time && !list.includes(S.time)) S.time = null;
-    return list;
-  }
-
-  async function showTimeStep() {
-    if (!S.day) {
-      S.step = 3;
-      return showDateStep();
-    }
-
-    const token = startView(
-      bookingHeader("Время"),
-      stepBar(4),
-      el(
-        "div",
-        { class: "page-head" },
-        el("h1", {}, "Во сколько?"),
-        el("p", {}, `${prettyDate(S.day)} · ${S.draft.artistName || "Мастер"}`)
-      ),
-      skeleton("times"),
-      el("p", { class: "loading-note dim" }, "Смотрю свободное время…")
-    );
-
-    let slots;
-    try {
-      slots = await loadSlots();
-    } catch (error) {
-      if (!isCurrent(token) || S.step !== 4) return;
-      fail(error);
-      mount(
-        bookingHeader("Время"),
-        stepBar(4),
-        el(
-          "div",
-          { class: "page-head" },
-          el("h1", {}, "Время не загрузилось"),
-          el("p", {}, error?.message || "Попробуйте ещё раз.")
-        ),
-        el(
-          "div",
-          { class: "stack" },
-          btn("Повторить", "primary", () => renderBooking()),
-          btn("Назад", "ghost", () => {
-            S.step = 3;
-            renderBooking();
-          })
-        )
-      );
-      return;
-    }
-
-    if (!isCurrent(token) || S.step !== 4) return;
-    renderTimeStep(slots);
-  }
-
-  function renderTimeStep(slots) {
-    const list = (slots || []).filter(Boolean);
-    const timeNodes = [];
-    let nextButton = null;
 
     function paintTimes() {
       timeNodes.forEach(({ node, slot }) => {
@@ -1647,14 +1451,58 @@
     }
 
     function refreshReady() {
-      if (nextButton) nextButton.disabled = !S.time;
+      if (nextButton) nextButton.disabled = !(S.day && S.time);
     }
 
-    const times = list.length
-      ? el(
+    const timeHost = el("div", { class: "times-host" });
+
+    /** Содержимое блока времени: подсказка / загрузка / ошибка / пусто / слоты. */
+    function timeArea() {
+      if (!S.day) {
+        return [
+          el(
+            "p",
+            { class: "times-note" },
+            "Сначала выберите день — покажем свободное время."
+          ),
+        ];
+      }
+      if (slotsBusy) {
+        return [
+          skeleton("times"),
+          el("p", { class: "loading-note dim" }, "Смотрю свободное время…"),
+        ];
+      }
+      if (slotsError) {
+        return [
+          el(
+            "p",
+            { class: "times-note times-note--error" },
+            slotsError?.message || "Время не загрузилось."
+          ),
+          el(
+            "div",
+            { class: "stack times-retry" },
+            btn("Повторить", "ghost", () => requestSlots(S.day, true))
+          ),
+        ];
+      }
+      if (!S.slots.length) {
+        return [
+          emptyState(
+            "🕒",
+            "На этот день всё занято",
+            "Выберите другой день — там могут быть места."
+          ),
+        ];
+      }
+
+      timeNodes = [];
+      return [
+        el(
           "div",
-          { class: "times", role: "group", "aria-label": "Выберите время" },
-          list.map((slot) => {
+          { class: "times times--live", role: "group", "aria-label": "Выберите время" },
+          S.slots.map((slot) => {
             const node = el(
               "button",
               {
@@ -1674,45 +1522,139 @@
             timeNodes.push({ node, slot });
             return node;
           })
-        )
-      : emptyState("🕒", "На этот день всё занято", "Выберите другой день — там могут быть места.");
+        ),
+      ];
+    }
+
+    function renderTimes() {
+      fill(timeHost, timeArea());
+      paintTimes();
+      refreshReady();
+    }
+
+    /** Запрос свободного времени дня; ответ устаревшего дня просто не рисуем. */
+    async function requestSlots(date, force) {
+      if (!date) return;
+      const seq = ++slotsSeq;
+      slotsBusy = true;
+      slotsError = null;
+      renderTimes();
+
+      try {
+        await loadSlots(force !== false);
+      } catch (error) {
+        if (seq !== slotsSeq) return;
+        slotsBusy = false;
+        slotsError = error;
+        renderTimes();
+        return;
+      }
+
+      if (seq !== slotsSeq || S.day !== date || S.step !== 2 || S.view !== generation) {
+        return;
+      }
+      slotsBusy = false;
+      slotsError = null;
+      renderTimes();
+    }
+
+    /** Выбор дня: выбранное время сбрасывается, слоты дня перезагружаются. */
+    function selectDay(day) {
+      haptic("light");
+      if (S.day === day.date) return;
+      S.day = day.date;
+      S.time = null;
+      S.slots = [];
+      S.slotsDate = null;
+      S.slotsArtist = undefined;
+      paintDays();
+      refreshReady();
+      requestSlots(S.day, true);
+    }
+
+    const dayChips = el(
+      "div",
+      { class: "days days--dates", role: "group", "aria-label": "Выберите день" },
+      list.map((day) => {
+        const parts = dayParts(day);
+        const node = el(
+          "button",
+          {
+            class: `day ${day.available ? "day--free" : "day--busy"}`,
+            type: "button",
+            disabled: !day.available,
+            "aria-pressed": S.day === day.date ? "true" : "false",
+            "aria-label": [parts.date, parts.weekday, day.available ? "есть места" : "нет мест"]
+              .filter(Boolean)
+              .join(", "),
+            onClick: () => selectDay(day),
+          },
+          el("span", { class: "day__weekday" }, parts.weekday),
+          el("span", { class: "day__date" }, parts.date),
+          day.available ? null : el("span", { class: "day__note" }, "нет мест")
+        );
+        dayNodes.push({ node, day });
+        return node;
+      })
+    );
+
+    const nothingFree = list.length ? !list.some((day) => day.available) : true;
 
     nextButton = btn(
       "Далее",
       "primary",
       () => {
-        if (!S.time) return;
-        S.step = 5;
+        if (!S.day || !S.time) return;
+        S.step = 3;
         renderBooking();
       },
-      { disabled: !S.time }
+      { disabled: !(S.day && S.time) }
     );
 
+    // День выбран с прошлого захода, а кэша времени нет — покажем скелетон.
+    if (S.day && S.slotsDate !== S.day) slotsBusy = true;
+
     mount(
-      bookingHeader("Время"),
-      stepBar(4),
+      bookingHeader("Дата и время"),
+      stepBar(2),
       el(
         "div",
         { class: "page-head" },
-        el("h1", {}, "Во сколько?"),
-        el("p", {}, `${prettyDate(S.day)} · ${S.draft.artistName || "Мастер"}`)
+        el("h1", {}, "Когда удобно?"),
+        el("p", {}, `${S.draft.artistName || "Мастер"} · выберите день и время`)
       ),
-      times,
-      list.length ? null : el("div", { class: "hr" }),
-      list.length
-        ? null
-        : btn("Выбрать другой день", "ghost", () => {
-            S.step = 3;
-            renderBooking();
-          }),
+      dayChips,
+      nothingFree
+        ? emptyState(
+            "📅",
+            "Свободных дней нет",
+            "Попробуйте другого мастера — или напишите нам в Telegram."
+          )
+        : null,
+      nothingFree
+        ? el(
+            "div",
+            { class: "stack" },
+            btn("Выбрать другого мастера", "ghost", () => {
+              S.step = 1;
+              renderBooking();
+            })
+          )
+        : null,
+      nothingFree ? null : el("h2", { class: "section-title" }, "Свободное время"),
+      nothingFree ? null : timeHost,
       cta(nextButton)
     );
 
-    paintTimes();
-    refreshReady();
+    paintDays();
+    renderTimes();
+
+    // mount() увеличил S.view — дальше ответы слотов валидны только для этой вьюхи.
+    generation = S.view;
+    if (S.day && S.slotsDate !== S.day) requestSlots(S.day, true);
   }
 
-  /* ----- шаг 5: контакты ----- */
+  /* ----- шаг 3: контакты ----- */
 
   function summaryCard() {
     const rows = [];
@@ -1759,7 +1701,7 @@
 
   function showContactsStep() {
     if (!S.day || !S.time) {
-      S.step = S.day ? 4 : 3;
+      S.step = S.day ? 2 : 1;
       return renderBooking();
     }
 
@@ -1903,7 +1845,7 @@
 
     mount(
       bookingHeader("Подтверждение"),
-      stepBar(5),
+      stepBar(3),
       el(
         "div",
         { class: "page-head" },
@@ -1940,6 +1882,7 @@
     };
     S.step = 1;
     S.artistIndex = 0;
+    S.customOpen = false;
     S.masters = null;
     S.mastersKey = "";
     S.days = null;
@@ -1959,12 +1902,12 @@
         ),
         el("span", { class: "label success__label" }, "Готово"),
         el("h1", { class: "success__title" }, "Запись создана"),
-        el("div", { class: "success__number" }, `№${data.id}`),
+        el("div", { class: "success__number" }, `№${data?.id ?? "—"}`),
         el(
           "p",
           { class: "success__when" },
-          `${data.label || ""}${data.time ? `, ${data.time}` : ""}${
-            data.artist ? ` · мастер ${data.artist}` : ""
+          `${data?.label || ""}${data?.time ? `, ${data.time}` : ""}${
+            data?.artist ? ` · мастер ${data.artist}` : ""
           }`
         )
       ),

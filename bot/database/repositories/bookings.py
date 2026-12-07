@@ -246,6 +246,67 @@ class BookingRepository:
         )
         return {str(r["status"]): int(r["cnt"]) for r in rows}
 
+    # ---------- кабинет мастера ----------
+
+    async def list_for_artist(
+        self, artist_id: int, status: str | None = None, limit: int = 50
+    ) -> list[aiosqlite.Row]:
+        """Записи конкретного мастера (для его кабинета в Mini App)."""
+        sql = """
+            SELECT b.*, s.title AS sketch_title, s.price AS sketch_price,
+                   s.photo_id AS sketch_photo
+            FROM bookings AS b
+            LEFT JOIN sketches AS s ON s.id = b.sketch_id
+            WHERE b.artist_id = ?
+        """
+        params: list = [artist_id]
+        if status:
+            sql += " AND b.status = ?"
+            params.append(status)
+        sql += " ORDER BY b.date DESC, b.time DESC LIMIT ?"
+        params.append(limit)
+        return await self.db.fetch_all(sql, params)
+
+    async def counts_by_status_for_artist(self, artist_id: int) -> dict[str, int]:
+        rows = await self.db.fetch_all(
+            "SELECT status, COUNT(*) AS cnt FROM bookings "
+            "WHERE artist_id = ? GROUP BY status",
+            (artist_id,),
+        )
+        return {str(r["status"]): int(r["cnt"]) for r in rows}
+
+    async def count_for_artist(self, artist_id: int) -> int:
+        return int(
+            await self.db.scalar(
+                "SELECT COUNT(*) FROM bookings WHERE artist_id = ?", (artist_id,)
+            )
+        )
+
+    async def done_sum_for_artist(self, artist_id: int) -> int:
+        """Сумма выполненных работ мастера (по стоимости эскизов)."""
+        return int(
+            await self.db.scalar(
+                """
+                SELECT COALESCE(SUM(s.price), 0)
+                FROM bookings AS b
+                JOIN sketches AS s ON s.id = b.sketch_id
+                WHERE b.artist_id = ? AND b.status = 'done'
+                """,
+                (artist_id,),
+            )
+        )
+
+    async def upcoming_for_artist(self, artist_id: int, since: str) -> int:
+        """Ближайшие записи мастера: активные и ещё не наступившие."""
+        return int(
+            await self.db.scalar(
+                "SELECT COUNT(*) FROM bookings "
+                "WHERE artist_id = ? AND status IN ('new', 'confirmed') "
+                "AND date >= ?",
+                (artist_id, since),
+            )
+        )
+
     async def count_all(self) -> int:
         return int(await self.db.scalar("SELECT COUNT(*) FROM bookings"))
 

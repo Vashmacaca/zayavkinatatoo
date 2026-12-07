@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import logging
 import os
 import re
@@ -24,6 +25,10 @@ from bot.database.repositories import (
     UserRepository,
 )
 from bot.services.booking_service import CLEAN_MODES, BookingError, BookingService
+from bot.services.notifications import (
+    notify_artist_cancelled,
+    notify_artist_new_booking,
+)
 from bot.services.notify import notify_admins
 from bot.utils.slots import (
     future_days,
@@ -48,6 +53,8 @@ WEBAPP_DIR = BASE_DIR / "webapp"
 UPLOAD_RE = re.compile(r"^[a-f0-9]{32}\.(jpg|png|webp)$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RE = re.compile(r"^\d{2}:\d{2}$")
+# Telegram ID: целое число из 5–15 цифр, минус (для групп/каналов) допустим
+TG_ID_RE = re.compile(r"^-?\d{5,15}$")
 MAX_UPLOAD = 8 * 1024 * 1024
 
 # Префикс значения photo_id для файлов, загруженных через Mini App
@@ -59,6 +66,13 @@ UPLOAD_KINDS = ("sketch", "artist", "portfolio", "reference")
 # Статусы, которые админ может выставить записи из API
 ADMIN_BOOKING_STATUSES = ("confirmed", "done", "declined", "cancelled")
 BOOKING_FILTERS = {"all", "new", "confirmed", "done", "declined", "cancelled"}
+
+# Кабинет мастера: какие статусы он вправе ставить и какие переходы допустимы
+ARTIST_BOOKING_STATUSES = ("confirmed", "done", "declined")
+ARTIST_STATUS_TRANSITIONS: dict[str, tuple[str, ...]] = {
+    "new": ("confirmed", "declined"),
+    "confirmed": ("done", "declined"),
+}
 
 DEFAULT_STYLE_EMOJI = "🎨"
 DESCRIPTION_MAX = 700
@@ -103,6 +117,35 @@ async def _current_user(request: web.Request):
         username=tg_user.get("username"),
         first_name=tg_user.get("first_name"),
     )
+
+
+def _parse_tg_id(payload: dict) -> int | None:
+    """Telegram ID из запроса админки: None (нет привязки) или int.
+
+    Формат: целое число из 5–15 цифр, минус допустим (группы/каналы).
+    """
+    raw = payload.get("tg_id")
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise ValueError("Telegram ID должен быть числом")
+    text = str(raw).strip()
+    if not TG_ID_RE.match(text):
+        raise ValueError("Telegram ID — целое число из 5–15 цифр")
+    return int(text)
+
+
+async def _current_artist(request: web.Request):
+    """Мастер, привязанный к Telegram ID текущего пользователя, или None."""
+    db: Database = request.app["db"]
+    tg_user = request.get("tg_user") or {}
+    try:
+        tg_id = int(tg_user.get("id", 0))
+    except (TypeError, ValueError):
+        return None
+    if not tg_id:
+        return None
+    return await ArtistRepository(db).get_by_tg_id(tg_id)
 
 
 # ---------------------------------------------------------------- разбор JSON
@@ -217,6 +260,7 @@ async def bootstrap(request: web.Request) -> web.Response:
     styles = await StyleRepository(db).list_active()
     artist_repo = ArtistRepository(db)
     artists = await artist_repo.list_active()
+    current_artist = await _current_artist(request)
 
     return web.json_response(
         {
@@ -234,6 +278,12 @@ async def bootstrap(request: web.Request) -> web.Response:
                 "username": user["username"] or "",
             },
             "is_admin": _is_admin(request),
+            "is_artist": current_artist is not None,
+            "artist": (
+                await _artist_item(artist_repo, current_artist)
+                if current_artist is not None
+                else None
+            ),
             "styles": [
                 {
                     "id": int(style["id"]),
@@ -443,6 +493,15 @@ async def create_booking(request: web.Request) -> web.Response:
     if row is not None:
         await notify_admins(bot, row, username=user["username"])
 
+    # Мастер, к которому записались, получает отдельное уведомление.
+    # Функция безопасная: без tg_id или с недоступным ботом просто пишет в лог.
+    if artist_id is not None and row is not None:
+        artist_row = await ArtistRepository(db).get(int(artist_id))
+        if artist_row is not None:
+            await notify_artist_new_booking(
+                bot, artist_row, row, row["sketch_title"]
+            )
+
     return web.json_response(
         {
             "id": booking_id,
@@ -480,6 +539,7 @@ async def my_bookings(request: web.Request) -> web.Response:
 
 async def cancel_booking(request: web.Request) -> web.Response:
     db: Database = request.app["db"]
+    bot: Bot = request.app["bot"]
     user = await _current_user(request)
 
     raw_id = request.match_info.get("booking_id", "")
@@ -491,6 +551,278 @@ async def cancel_booking(request: web.Request) -> web.Response:
     except BookingError as exc:
         return _error(str(exc))
 
+    # Уведомляем мастера, у которого была запись (если он привязан к Telegram)
+    booking = await BookingRepository(db).get(int(raw_id))
+    if booking is not None and booking["artist_id"] is not None:
+        artist_row = await ArtistRepository(db).get(int(booking["artist_id"]))
+        if artist_row is not None:
+            await notify_artist_cancelled(bot, artist_row, booking)
+
+    return web.json_response({"ok": True})
+
+
+# ---------------------------------------------------------------- кабинет мастера
+# Доступ проверяет artist_middleware: request["artist"] — карточка мастера,
+# привязанного к Telegram ID текущего пользователя.
+
+
+async def artist_overview(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    artist = request["artist"]
+    artist_id = int(artist["id"])
+
+    bookings = BookingRepository(db)
+    return web.json_response(
+        {
+            "artist": await _artist_item(ArtistRepository(db), artist),
+            "stats": {
+                "bookings_total": await bookings.count_for_artist(artist_id),
+                "by_status": await bookings.counts_by_status_for_artist(artist_id),
+                "revenue_done": await bookings.done_sum_for_artist(artist_id),
+                "upcoming": await bookings.upcoming_for_artist(
+                    artist_id, datetime.date.today().isoformat()
+                ),
+            },
+        }
+    )
+
+
+async def artist_bookings(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    artist = request["artist"]
+
+    status = request.query.get("status", "all").strip() or "all"
+    if status not in BOOKING_FILTERS:
+        return _error("Некорректный статус")
+
+    raw_limit = request.query.get("limit", "50").strip()
+    limit = int(raw_limit) if raw_limit.isdigit() else 50
+    limit = max(1, min(limit, 200))
+
+    rows = await BookingRepository(db).list_for_artist(
+        int(artist["id"]), None if status == "all" else status, limit
+    )
+    items = [
+        {
+            "id": int(row["id"]),
+            "date": row["date"],
+            "label": human_date(row["date"]),
+            "time": row["time"],
+            "customer": row["customer_name"],
+            "phone": row["phone"],
+            "sketch": row["sketch_title"] if "sketch_title" in row.keys() else None,
+            "is_custom": bool(row["is_custom"]),
+            "status": row["status"],
+            "status_label": booking_status_label(row["status"]),
+        }
+        for row in rows
+    ]
+    return web.json_response({"items": items})
+
+
+async def artist_booking_status(request: web.Request) -> web.Response:
+    """Мастер меняет статус только своей записи и только допустимым переходом."""
+    db: Database = request.app["db"]
+    artist = request["artist"]
+
+    raw_id = request.match_info.get("booking_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный номер записи")
+
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    status = _text(payload, "status")
+    if status not in ARTIST_BOOKING_STATUSES:
+        return _error("Некорректный статус")
+
+    booking = await BookingRepository(db).get(int(raw_id))
+    if (
+        booking is None
+        or booking["artist_id"] is None
+        or int(booking["artist_id"]) != int(artist["id"])
+    ):
+        return _error("Запись не найдена")
+
+    allowed = ARTIST_STATUS_TRANSITIONS.get(str(booking["status"]), ())
+    if status not in allowed:
+        return _error("Этот статус сейчас недоступен")
+
+    try:
+        await _service(db).change_status(int(raw_id), status)
+    except BookingError as exc:
+        return _error(str(exc))
+    return web.json_response({"ok": True})
+
+
+async def artist_profile(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    artist = request["artist"]
+    artist_repo = ArtistRepository(db)
+
+    artist_data = await _artist_item(artist_repo, artist)
+    artist_data["tg_id"] = (
+        int(artist["tg_id"]) if artist["tg_id"] is not None else None
+    )
+    styles = await StyleRepository(db).list_active()
+    return web.json_response(
+        {
+            "artist": artist_data,
+            "styles": [
+                {"id": int(style["id"]), "title": style["title"]}
+                for style in styles
+            ],
+        }
+    )
+
+
+async def artist_profile_save(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    artist = request["artist"]
+    artist_id = int(artist["id"])
+    repo = ArtistRepository(db)
+
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    name = None
+    comment = None
+    photo_id = None
+    style_ids: list[int] | None = None
+    try:
+        if "name" in payload:
+            name = parse_title(_text(payload, "name"))
+        if "comment" in payload:
+            comment = _text(payload, "comment")
+        if "upload_id" in payload and _text(payload, "upload_id"):
+            photo_id = _upload_photo_id(_text(payload, "upload_id"))
+        style_ids = _style_ids(payload)
+    except ValueError as exc:
+        return _error(str(exc))
+
+    if comment is not None and len(comment) > COMMENT_MAX:
+        return _error(f"Слишком длинный комментарий (до {COMMENT_MAX} символов)")
+    if style_ids:
+        try:
+            await _check_styles(db, style_ids)
+        except ValueError as exc:
+            return _error(str(exc))
+
+    await repo.update(artist_id, name=name, comment=comment)
+    if photo_id is not None:
+        await repo.set_photo(artist_id, photo_id)
+    if style_ids is not None:
+        await repo.set_styles(artist_id, style_ids)
+    return web.json_response({"ok": True})
+
+
+async def artist_portfolio(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    artist = request["artist"]
+
+    items = await PortfolioRepository(db).list_for_artist(int(artist["id"]))
+    return web.json_response(
+        {
+            "items": [
+                {
+                    "id": int(item["id"]),
+                    "photo_url": _portfolio_photo_url(item),
+                    "title": _portfolio_title(item["title"]),
+                }
+                for item in items
+            ]
+        }
+    )
+
+
+async def artist_portfolio_add(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    artist = request["artist"]
+
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    try:
+        photo_id = _upload_photo_id(_text(payload, "upload_id"))
+    except ValueError as exc:
+        return _error(str(exc))
+
+    title = _portfolio_title(_text(payload, "title"))
+    if len(title) > PORTFOLIO_TITLE_MAX:
+        return _error(f"Подпись должна быть до {PORTFOLIO_TITLE_MAX} символов")
+
+    item_id = await PortfolioRepository(db).add(
+        artist_id=int(artist["id"]), photo_id=photo_id, title=title
+    )
+    return web.json_response({"id": item_id})
+
+
+async def artist_portfolio_delete(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    artist = request["artist"]
+
+    raw_id = request.match_info.get("item_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректная работа")
+
+    repo = PortfolioRepository(db)
+    item = await repo.get(int(raw_id))
+    # Чужую работу удалить нельзя: id мастера берётся из tg_id, а не из запроса
+    if item is None or int(item["artist_id"]) != int(artist["id"]):
+        return _error("Работа не найдена")
+
+    await repo.delete(int(raw_id))
+    return web.json_response({"ok": True})
+
+
+async def artist_days(request: web.Request) -> web.Response:
+    """Ближайшие дни мастера: работает / выходной."""
+    db: Database = request.app["db"]
+    artist = request["artist"]
+
+    days_list = future_days()
+    off_map: dict[str, bool] = {}
+    if days_list:
+        off_map = await ArtistDayOffRepository(db).days_off_for(
+            int(artist["id"]), days_list[0], days_list[-1]
+        )
+
+    return web.json_response(
+        {
+            "days": [
+                {
+                    "date": date,
+                    "label": human_date(date),
+                    "off": bool(off_map.get(date)),
+                }
+                for date in days_list
+            ]
+        }
+    )
+
+
+async def artist_day_set(request: web.Request) -> web.Response:
+    db: Database = request.app["db"]
+    artist = request["artist"]
+
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    date = _text(payload, "date")
+    if not DATE_RE.match(date):
+        return _error("Некорректная дата")
+    try:
+        parse_date(date)
+    except ValueError:
+        return _error("Некорректная дата")
+
+    await ArtistDayOffRepository(db).set_day_off(
+        int(artist["id"]), date, bool(payload.get("off"))
+    )
     return web.json_response({"ok": True})
 
 
@@ -761,6 +1093,9 @@ async def admin_artists(request: web.Request) -> web.Response:
     items = []
     for artist in await repo.list_all():
         item = await _artist_item(repo, artist)
+        item["tg_id"] = (
+            int(artist["tg_id"]) if artist["tg_id"] is not None else None
+        )
         item["is_active"] = bool(artist["is_active"])
         item["portfolio_count"] = await portfolio.count_for_artist(int(artist["id"]))
         items.append(item)
@@ -776,6 +1111,7 @@ async def admin_artist_create(request: web.Request) -> web.Response:
     try:
         name = parse_title(_text(payload, "name"))
         style_ids = _style_ids(payload)
+        tg_id = _parse_tg_id(payload)
         photo_id = None
         upload_id = _text(payload, "upload_id")
         if upload_id:
@@ -793,9 +1129,13 @@ async def admin_artist_create(request: web.Request) -> web.Response:
         except ValueError as exc:
             return _error(str(exc))
 
-    artist_id = await ArtistRepository(db).create(
-        name=name, comment=comment, photo_id=photo_id
-    )
+    try:
+        artist_id = await ArtistRepository(db).create(
+            name=name, comment=comment, photo_id=photo_id, tg_id=tg_id
+        )
+    except ValueError as exc:
+        # Занятый tg_id: понятная ошибка для админки
+        return _error(str(exc))
     if style_ids is not None:
         await ArtistRepository(db).set_styles(artist_id, style_ids)
     return web.json_response({"id": artist_id})
@@ -819,6 +1159,8 @@ async def admin_artist_update(request: web.Request) -> web.Response:
     comment = None
     photo_id = None
     style_ids: list[int] | None = None
+    tg_id: int | None = None
+    tg_id_given = "tg_id" in payload
     try:
         if "name" in payload:
             name = parse_title(_text(payload, "name"))
@@ -827,6 +1169,8 @@ async def admin_artist_update(request: web.Request) -> web.Response:
         if "upload_id" in payload and _text(payload, "upload_id"):
             photo_id = _upload_photo_id(_text(payload, "upload_id"))
         style_ids = _style_ids(payload)
+        if tg_id_given:
+            tg_id = _parse_tg_id(payload)
     except ValueError as exc:
         return _error(str(exc))
 
@@ -835,6 +1179,13 @@ async def admin_artist_update(request: web.Request) -> web.Response:
     if style_ids:
         try:
             await _check_styles(db, style_ids)
+        except ValueError as exc:
+            return _error(str(exc))
+
+    # Привязку к Telegram меняем первой: при занятом tg_id ничего не сохраняем
+    if tg_id_given:
+        try:
+            await repo.set_tg_id(int(raw_id), tg_id)
         except ValueError as exc:
             return _error(str(exc))
 
@@ -1228,6 +1579,22 @@ async def admin_middleware(request: web.Request, handler):
 
 
 @web.middleware
+async def artist_middleware(request: web.Request, handler):
+    """Кабинет мастера: нужен Telegram ID, привязанный к artists.tg_id.
+
+    Проверяется только путь /api/artist/ (слэш в конце), чтобы не задеть
+    публичный список мастеров /api/artists.
+    """
+    if not request.path.startswith("/api/artist/"):
+        return await handler(request)
+    artist = await _current_artist(request)
+    if artist is None:
+        return web.json_response({"error": "forbidden"}, status=403)
+    request["artist"] = artist
+    return await handler(request)
+
+
+@web.middleware
 async def errors_middleware(request: web.Request, handler):
     try:
         return await handler(request)
@@ -1254,6 +1621,7 @@ def create_app(db: Database, bot: Bot) -> web.Application:
     app.middlewares.append(errors_middleware)
     app.middlewares.append(auth_middleware)
     app.middlewares.append(admin_middleware)
+    app.middlewares.append(artist_middleware)
 
     app.router.add_get("/api/bootstrap", bootstrap)
     app.router.add_get("/api/sketches", sketches)
@@ -1265,6 +1633,22 @@ def create_app(db: Database, bot: Bot) -> web.Application:
     app.router.add_get("/api/bookings", my_bookings)
     app.router.add_post("/api/bookings/{booking_id}/cancel", cancel_booking)
     app.router.add_post("/api/upload", upload)
+
+    # кабинет мастера (доступ проверяет artist_middleware)
+    app.router.add_get("/api/artist/overview", artist_overview)
+    app.router.add_get("/api/artist/bookings", artist_bookings)
+    app.router.add_post(
+        "/api/artist/bookings/{booking_id}/status", artist_booking_status
+    )
+    app.router.add_get("/api/artist/profile", artist_profile)
+    app.router.add_post("/api/artist/profile", artist_profile_save)
+    app.router.add_get("/api/artist/portfolio", artist_portfolio)
+    app.router.add_post("/api/artist/portfolio", artist_portfolio_add)
+    app.router.add_delete(
+        "/api/artist/portfolio/{item_id}", artist_portfolio_delete
+    )
+    app.router.add_get("/api/artist/days", artist_days)
+    app.router.add_post("/api/artist/days", artist_day_set)
 
     # админский API (доступ проверяет admin_middleware)
     app.router.add_get("/api/admin/overview", admin_overview)

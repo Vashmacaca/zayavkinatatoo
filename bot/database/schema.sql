@@ -23,9 +23,12 @@ CREATE TABLE IF NOT EXISTS artists (
     name        TEXT NOT NULL,
     comment     TEXT NOT NULL DEFAULT '',            -- специализация, опыт, пожелания
     photo_id    TEXT,                                -- фото мастера (Telegram file_id)
+    tg_id       INTEGER,                             -- Telegram ID мастера (кабинет и уведомления)
     is_active   INTEGER NOT NULL DEFAULT 1,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- Уникальный индекс idx_artists_tg_id (tg_id IS NOT NULL) создаёт миграция
+-- в db.py: в старой базе колонки tg_id ещё нет, и CREATE INDEX упал бы здесь.
 
 CREATE TABLE IF NOT EXISTS sketches (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -604,6 +604,79 @@
     return node;
   }
 
+  /* Поле «Telegram ID мастера»: текст с цифровой клавиатурой + inline-ошибка. */
+  function tgIdField(options = {}) {
+    const initial =
+      options.value === null || options.value === undefined ? "" : String(options.value);
+    const input = el("input", {
+      class: "adm-input",
+      type: "text",
+      inputmode: "numeric",
+      autocomplete: "off",
+      spellcheck: "false",
+      placeholder: "Например, 123456789",
+      value: initial,
+    });
+    const errorEl = el("div", { class: "adm-field__error", role: "alert" });
+    const node = el(
+      "div",
+      { class: "adm-field" },
+      el("label", { class: "adm-field__label" }, "Telegram ID мастера"),
+      input,
+      el(
+        "div",
+        { class: "adm-hint" },
+        "ID нужен, чтобы присылать уведомления о заказах. Узнать: @userinfobot"
+      ),
+      errorEl
+    );
+
+    const fieldRef = {
+      node,
+      input,
+      read: () => readTgId(input.value),
+      clearError() {
+        errorEl.textContent = "";
+        errorEl.classList.remove("is-visible");
+        node.classList.remove("has-error");
+        input.removeAttribute("aria-invalid");
+      },
+      setError(message) {
+        errorEl.textContent = String(message || "Проверьте Telegram ID");
+        errorEl.classList.add("is-visible");
+        node.classList.add("has-error");
+        input.setAttribute("aria-invalid", "true");
+      },
+    };
+    input.addEventListener("input", () => fieldRef.clearError());
+    return fieldRef;
+  }
+
+  /* Возвращает { ok, value } и показывает inline-ошибку без отправки формы. */
+  function takeTgId(fieldRef) {
+    try {
+      const value = fieldRef.read();
+      fieldRef.clearError();
+      return { ok: true, value };
+    } catch (error) {
+      fieldRef.setError(errMsg(error));
+      try {
+        fieldRef.input.focus({ preventScroll: true });
+      } catch (focusError) {
+        /* ignore */
+      }
+      return { ok: false, value: null };
+    }
+  }
+
+  /* 400 от API (занятый/неверный tg_id) — inline-ошибка + тост; прочее — как раньше. */
+  function showArtistFormError(fieldRef, error) {
+    if (!error || error.status !== 400) throw error;
+    const message = errMsg(error);
+    if (/tg|telegram|айди/i.test(message)) fieldRef.setError(message);
+    toast(message, "error");
+  }
+
   function selectBox(options, value) {
     const node = el(
       "select",
@@ -742,6 +815,19 @@
     if (!value || value === "—" || value === "-") return "";
     if (value.length > 30) throw new Error("Размер: максимум 30 символов");
     return value;
+  }
+
+  /* Telegram ID: пусто -> null, иначе только цифры (ведущий минус допустим), 5…15 цифр. */
+  function readTgId(raw) {
+    const cleaned = String(raw === null || raw === undefined ? "" : raw).replace(
+      /[\s\u00a0\u202f]/g,
+      ""
+    );
+    if (!cleaned) return null;
+    if (!/^-?\d{5,15}$/.test(cleaned)) {
+      throw new Error("Telegram ID: только цифры, от 5 до 15 знаков");
+    }
+    return Number(cleaned);
   }
 
   /* ---------------- форматирование ---------------- */
@@ -1550,6 +1636,10 @@
     const active = item.is_active !== false;
     const styles = Array.isArray(item.styles) ? item.styles : [];
     const portfolioCount = Number(item.portfolio_count || 0);
+    const tgId =
+      item.tg_id === null || item.tg_id === undefined || String(item.tg_id).trim() === ""
+        ? null
+        : String(item.tg_id).trim();
 
     const photo = item.photo_url
       ? el(
@@ -1592,6 +1682,20 @@
         )
       ),
       item.comment ? el("p", { class: "adm-artist__comment" }, item.comment) : null,
+      el(
+        "div",
+        { class: "adm-artist__tg" },
+        el(
+          "div",
+          { class: `adm-info-row${tgId ? "" : " is-empty"}` },
+          el("span", { class: "adm-info-row__label" }, "Telegram ID"),
+          el(
+            "span",
+            { class: "adm-info-row__value" },
+            tgId || "не указан"
+          )
+        )
+      ),
       styleChips,
       el(
         "div",
@@ -1680,26 +1784,36 @@
     const comment = textArea({ placeholder: "О мастере (необязательно)" });
     const photo = uploadPicker({ kind: "artist", label: "Фото мастера" });
     const checks = checkGroup(state.styles, []);
+    const tgField = tgIdField();
 
     const submit = btn(
       "Добавить мастера",
       "primary",
-      (event, node) =>
-        busy(node, async () => {
+      (event, node) => {
+        const tgParsed = takeTgId(tgField);
+        if (!tgParsed.ok) return;
+        return busy(node, async () => {
           const payload = {
             name: readText(name.value, { min: 2, max: 60, what: "Имя" }),
             comment: comment.value.trim(),
             style_ids: checks.ids(),
+            tg_id: tgParsed.value,
           };
           if (photo.uploadId) payload.upload_id = photo.uploadId;
-          await api("/api/admin/artists", {
-            method: "POST",
-            body: JSON.stringify(payload),
-          });
+          try {
+            await api("/api/admin/artists", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+          } catch (error) {
+            showArtistFormError(tgField, error);
+            return;
+          }
           state.artistFormOpen = false;
           toast("Мастер добавлен", "ok");
           await loadTab();
-        }),
+        });
+      },
       { block: true }
     );
 
@@ -1712,6 +1826,7 @@
         el("div", { class: "adm-form__block" }, photo.node),
         field("Имя", name),
         field("Комментарий", comment),
+        tgField.node,
         field("Стили", checks.node),
         submit,
         btn("Отмена", "ghost", () => closeFormModal(), {
@@ -1735,25 +1850,35 @@
       label: "Заменить фото",
     });
     const checks = checkGroup(state.styles, selectedIds);
+    const tgField = tgIdField({ value: item.tg_id });
 
     const save = btn(
       "Сохранить",
       "primary",
-      (event, node) =>
-        busy(node, async () => {
+      (event, node) => {
+        const tgParsed = takeTgId(tgField);
+        if (!tgParsed.ok) return;
+        return busy(node, async () => {
           const payload = {
             name: readText(name.value, { min: 2, max: 60, what: "Имя" }),
             comment: comment.value.trim(),
             style_ids: checks.ids(),
+            tg_id: tgParsed.value,
           };
           if (photo.uploadId) payload.upload_id = photo.uploadId;
-          await api(`/api/admin/artists/${item.id}/update`, {
-            method: "POST",
-            body: JSON.stringify(payload),
-          });
+          try {
+            await api(`/api/admin/artists/${item.id}/update`, {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+          } catch (error) {
+            showArtistFormError(tgField, error);
+            return;
+          }
           toast("Мастер обновлён", "ok");
           await loadTab();
-        }),
+        });
+      },
       { block: true }
     );
 
@@ -1766,6 +1891,7 @@
         el("div", { class: "adm-form__block" }, photo.node),
         field("Имя", name),
         field("Комментарий", comment),
+        tgField.node,
         field("Стили", checks.node),
         save,
         btn("Отмена", "ghost", () => closeFormModal(), {

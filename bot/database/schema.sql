@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS sketches (
     size_cm     TEXT NOT NULL DEFAULT '',
     price       INTEGER NOT NULL DEFAULT 0,
     photo_id    TEXT NOT NULL,
-    status      TEXT NOT NULL DEFAULT 'available',   -- available | booked | done
+    status      TEXT NOT NULL DEFAULT 'available',   -- available | booked (вычисляется по quantity/is_active)
     quantity    INTEGER NOT NULL DEFAULT 1,          -- остаток на складе, шт. (0…999)
     is_active   INTEGER NOT NULL DEFAULT 1,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))

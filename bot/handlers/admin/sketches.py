@@ -1,4 +1,4 @@
-"""Админка: эскизы — добавление с фото, правка, статусы, удаление."""
+"""Админка: эскизы — добавление с фото, правка, количество, скрытие, удаление."""
 
 from __future__ import annotations
 
@@ -21,11 +21,7 @@ from bot.keyboards.admin import (
 from bot.keyboards.common import cancel_kb
 from bot.states.admin import SketchAdd, SketchEdit
 from bot.utils.telegram import safe_edit
-from bot.utils.texts import (
-    esc,
-    money,
-    sketch_status_label,
-)
+from bot.utils.texts import esc, money
 from bot.utils.validation import parse_price, parse_size, parse_title
 
 router = protect_admin_router(Router(name="admin_sketches"))
@@ -39,21 +35,27 @@ FIELD_HINTS = {
     "price": "Отправьте новую цену числом, например: 8000. «0» — по договорённости.",
     "quantity": (
         "Отправьте количество в наличии числом от 0 до 999.\n"
-        "«0» — эскиз закончился и не показывается клиентам."
+        "«0» — эскиз закончился: записаться на него нельзя."
     ),
     "photo_id": "Отправьте новое фото эскиза.",
 }
 
 
 def _card_text(sketch, style) -> str:
+    """Карточка эскиза: только «В наличии: N шт.» или «Закончился»."""
+    quantity = int(sketch["quantity"] or 0)
+    in_stock = bool(sketch["is_active"]) and quantity > 0
     lines = [
         f"{'🟢' if sketch['is_active'] else '🔴'} <b>{esc(sketch['title'])}</b>",
         "",
         f"ID: <code>{sketch['id']}</code>",
         f"Стиль: {style['emoji'] if style else '—'} "
         f"{esc(style['title']) if style else '—'}",
-        f"Статус: {sketch_status_label(sketch['status'])}",
-        f"В наличии: <b>{int(sketch['quantity'] or 0)} шт.</b>",
+        (
+            f"В наличии: <b>{quantity} шт.</b>"
+            if in_stock
+            else "<b>Закончился</b>"
+        ),
         f"Цена: <b>{money(sketch['price']) if int(sketch['price'] or 0) else 'по договорённости'}</b>",
     ]
     if sketch["size_cm"]:
@@ -380,10 +382,10 @@ async def cb_toggle(call: CallbackQuery, db: Database) -> None:
     await _show_list(call, db, int(sketch["style_id"]), 0)
 
 
-@router.callback_query(F.data.regexp(r"^adm:sk:status:\d+:(available|booked|done)$"))
-async def cb_status(call: CallbackQuery, db: Database) -> None:
-    _, _, raw_id, status = call.data.split(":")
-    sketch_id = int(raw_id)
+@router.callback_query(F.data.regexp(r"^adm:sk:status:\d+:available$"))
+async def cb_return_to_sale(call: CallbackQuery, db: Database) -> None:
+    """Возврат в продажу = завоз одной штуки; статус пересчитается сам."""
+    sketch_id = int(call.data.split(":")[3])
 
     sketches = SketchRepository(db)
     sketch = await sketches.get(sketch_id)
@@ -391,12 +393,9 @@ async def cb_status(call: CallbackQuery, db: Database) -> None:
         await call.answer("Эскиз не найден", show_alert=True)
         return
 
-    if status == "available":
-        # «Вернуть в продажу» = завоз хотя бы одной штуки на склад
-        await sketches.set_quantity(sketch_id, max(1, int(sketch["quantity"] or 0)))
-    else:
-        await sketches.set_status(sketch_id, status)
-    await call.answer(f"Статус: {sketch_status_label(status)}")
+    # «Набит» больше не существует: наличие — это только количество
+    await sketches.set_quantity(sketch_id, max(1, int(sketch["quantity"] or 0)))
+    await call.answer("Эскиз снова в продаже")
 
     sketch = await sketches.get(sketch_id)
     style = await StyleRepository(db).get(int(sketch["style_id"])) if sketch else None

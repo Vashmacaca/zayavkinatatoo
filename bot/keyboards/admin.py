@@ -165,11 +165,14 @@ def style_item_kb(style) -> InlineKeyboardMarkup:
 def sketches_admin_kb(sketches, style_id: int, page: int, pages: int) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     for sketch in sketches:
-        mark = "🟢" if sketch["status"] == "available" else (
-            "🟡" if sketch["status"] == "booked" else "⚫️"
-        )
+        quantity = int(sketch["quantity"] or 0)
         if not sketch["is_active"]:
             mark = "🔴"
+        elif quantity > 0:
+            mark = "🟢"
+        else:
+            # Эскиз закончился: остаётся в списке, но приглушён
+            mark = "⚫️"
         price = money(sketch["price"]) if int(sketch["price"] or 0) else "—"
         kb.button(
             text=f"{mark} {sketch['title']} · {price}",
@@ -205,6 +208,7 @@ def sketches_admin_kb(sketches, style_id: int, page: int, pages: int) -> InlineK
 
 def sketch_admin_kb(sketch) -> InlineKeyboardMarkup:
     sketch_id = sketch["id"]
+    quantity = int(sketch["quantity"] or 0)
     toggle = "🔴 Скрыть" if sketch["is_active"] else "🟢 Показать"
 
     kb = InlineKeyboardBuilder()
@@ -218,18 +222,13 @@ def sketch_admin_kb(sketch) -> InlineKeyboardMarkup:
     kb.button(text="🗑 Удалить", callback_data=f"adm:sk:del:{sketch_id}")
     kb.adjust(2, 2, 2, 1, 1)
 
-    if sketch["status"] != "available":
+    # Закончившийся, но видимый эскиз можно быстро вернуть в продажу: это
+    # обычный завоз одной штуки, статус пересчитается сам.
+    if sketch["is_active"] and quantity == 0:
         kb.row(
             InlineKeyboardButton(
                 text="🟢 Вернуть в продажу",
                 callback_data=f"adm:sk:status:{sketch_id}:available",
-            )
-        )
-    if sketch["status"] != "done":
-        kb.row(
-            InlineKeyboardButton(
-                text="⚫️ Отметить «набит»",
-                callback_data=f"adm:sk:status:{sketch_id}:done",
             )
         )
 

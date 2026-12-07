@@ -1318,7 +1318,7 @@ body.adm-lock {
   color: var(--dim);
 }
 
-/* бейдж остатка эскиза: «N шт.» / «закончился» */
+/* бейдж остатка эскиза — единственный признак наличия: «N шт.» / «Закончился» */
 .adm-stock {
   display: inline-flex;
   align-items: center;

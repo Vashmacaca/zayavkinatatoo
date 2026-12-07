@@ -248,25 +248,37 @@ async def test_quantity_race() -> None:
             "показ эскиза не вернул его в продажу",
         )
 
-        # 6. «Набит» — навсегда: возврат и заказ невозможны
-        await sketches.set_status(sketch_id, "done")
+        # 6. «Набит» больше не ставится: завершение записи не блокирует эскиз
+        await sketches.set_quantity(sketch_id, 3)
+        sketch = await sketches.get(sketch_id)
         check(
-            await sketches.release(sketch_id) is False,
-            "done-эскиз не должен принимать возврат",
+            int(sketch["quantity"] or 0) == 3 and sketch["status"] == "available",
+            "не удалось подготовить остаток для проверки завершения записи",
+        )
+
+        free_done = await service.free_slots(date, artist_id=artist)
+        check(bool(free_done), "нет свободного слота для завершения записи")
+        done_booking = await service.create(
+            user_id, payload(date, free_done[0], sketch_id, artist)
+        )
+        await service.change_status(done_booking, "confirmed")
+        await service.change_status(done_booking, "done")
+
+        sketch = await sketches.get(sketch_id)
+        check(
+            int(sketch["quantity"] or 0) == 2,
+            "завершение записи изменило остаток эскиза",
         )
         check(
-            int((await sketches.get(sketch_id))["quantity"] or 0) == 3,
-            "release изменил остаток done-эскиза",
+            sketch["status"] == "available",
+            "завершение записи пометило эскиз «набитым»",
         )
+        # Остаток есть — эскиз по-прежнему продаётся
         check(
-            await sketches.reserve(sketch_id) is False,
-            "done-эскиз нельзя заказать",
+            await sketches.reserve(sketch_id) is True,
+            "эскиз с остатком перестал продаваться после завершения записи",
         )
-        await sketches.set_quantity(sketch_id, 7)
-        check(
-            (await sketches.get(sketch_id))["status"] == "done",
-            "set_quantity не должен оживлять done-эскиз",
-        )
+        await sketches.release(sketch_id)
 
         # 7. Некорректное количество не принимается
         for bad in (-1, 1000):
@@ -323,14 +335,17 @@ async def test_migration_quantity() -> None:
                 int(row["quantity"]) == expected[str(row["title"])],
                 f"неверный остаток после миграции: {dict(row)}",
             )
+        # Статус — вычисляемое поле: старые done/booked закрываются по остатку
+        statuses = {str(row["title"]): str(row["status"]) for row in rows}
         check(
-            {str(row["status"]) for row in rows} == {"available", "booked", "done"},
-            "миграция изменила статусы",
+            statuses
+            == {"Свободный": "available", "Забронирован": "booked", "Набит": "booked"},
+            f"миграция не пересчитала статусы: {statuses}",
         )
     finally:
         await db.close()
 
-    # Ставим свой остаток и перезапускаемся: миграция не должна его трогать
+    # Завоз количества в обход админки: при следующем старте статус пересчитается
     db = Database(path)
     await db.connect()
     await db.execute("UPDATE sketches SET quantity = 4 WHERE title = 'Набит'")
@@ -339,14 +354,18 @@ async def test_migration_quantity() -> None:
     db = Database(path)
     await db.connect()
     try:
-        again = await db.fetch_all(
-            "SELECT quantity FROM sketches WHERE title = 'Набит'"
+        again = await db.fetch_one(
+            "SELECT quantity, status FROM sketches WHERE title = 'Набит'"
         )
-        check(int(again[0]["quantity"]) == 4, "остаток испортился повторным стартом")
+        check(int(again["quantity"]) == 4, "остаток испортился повторным стартом")
+        check(
+            str(again["status"]) == "available",
+            f"статус не открылся по остатку: {again['status']}",
+        )
     finally:
         await db.close()
 
-    print("MIGRATION STOCK OK: quantity добавлен, старые статусы сохранены")
+    print("MIGRATION STOCK OK: quantity добавлен, статусы пересчитаны")
 
 
 async def test_migration_dedup() -> None:

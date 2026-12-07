@@ -45,12 +45,6 @@
     ],
   };
 
-  const SKETCH_STATUS_TITLES = {
-    available: "свободен",
-    booked: "забронирован",
-    tattooed: "набит",
-  };
-
   const TABS = [
     { id: "overview", icon: "overview", title: "Статистика" },
     { id: "bookings", icon: "bookings", title: "Записи" },
@@ -1490,14 +1484,7 @@
         "span",
         { class: `adm-status ${active ? "adm-status--confirmed" : "adm-status--muted"}` },
         active ? "в каталоге" : "скрыт"
-      ),
-      item.status && item.status !== "available"
-        ? el(
-            "span",
-            { class: "adm-status adm-status--declined" },
-            SKETCH_STATUS_TITLES[item.status] || item.status
-          )
-        : null
+      )
     );
 
     const body = el(
@@ -1537,7 +1524,7 @@
     );
   }
 
-  /* Бейдж остатка: «N шт.» либо «закончился» при нуле. */
+  /* Бейдж остатка — единственный признак наличия: «N шт.» либо «Закончился» при нуле. */
   function stockBadge(item) {
     const quantity = sketchQuantity(item);
     const empty = quantity === 0;
@@ -1545,9 +1532,9 @@
       "span",
       {
         class: `adm-stock${empty ? " is-empty" : ""}`,
-        title: empty ? "Эскиз закончился" : `В наличии: ${quantity} шт.`,
+        title: empty ? "Закончился: в наличии 0 шт." : `В наличии: ${quantity} шт.`,
       },
-      empty ? "закончился" : `${quantity} шт.`
+      empty ? "Закончился" : `${quantity} шт.`
     );
   }
 

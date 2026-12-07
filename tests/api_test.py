@@ -178,6 +178,7 @@ async def run() -> None:
         check(booking is not None and booking["status"] == "new", "записи нет в БД")
         sketch = await sketches.get(sketch_id)
         check(sketch["status"] == "booked", "эскиз не забронирован")
+        check(int(sketch["quantity"] or 0) == 0, "запись не списала остаток")
         check(
             any(item[0] == "message" for item in stub.sent),
             "админ не получил уведомление",
@@ -1010,6 +1011,141 @@ async def run() -> None:
             f"/api/admin/sketches/{stock_id}", headers=admin_headers
         )
         check(response.status == 200, f"удаление эскиза склада: {response.status}")
+
+        # 29j. «набит» больше не блокирует эскиз: наличие только по quantity
+        response = await client.post(
+            "/api/admin/sketches",
+            json={
+                "style_id": style_id,
+                "title": "Бывший набит",
+                "price": 1500,
+                "quantity": 0,
+            },
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"создание эскиза с нулём: {response.status}")
+        legacy_id = (await response.json())["id"]
+
+        # Имитируем старую базу: у эскиза остался статус «набит»
+        await db.execute(
+            "UPDATE sketches SET status = 'done' WHERE id = ?", (legacy_id,)
+        )
+        check(
+            (await sketches.get(legacy_id))["status"] == "done",
+            "не удалось сымитировать старый статус done",
+        )
+
+        # API статус вычисляет: «done» наружу не отдаётся никогда
+        response = await client.get("/api/sketches", headers=headers)
+        legacy_catalog = {
+            item["id"]: item for item in (await response.json())["items"]
+        }
+        check(
+            legacy_catalog[legacy_id]["status"] == "booked",
+            "каталог отдал «done» вместо вычисленного статуса",
+        )
+        response = await client.get(
+            f"/api/admin/sketches?style_id={style_id}", headers=admin_headers
+        )
+        legacy_admin_row = next(
+            item
+            for item in (await response.json())["items"]
+            if item["id"] == legacy_id
+        )
+        check(
+            legacy_admin_row["status"] == "booked",
+            "админский API отдал «done» вместо вычисленного статуса",
+        )
+
+        response = await client.get(
+            f"/api/slots?date={date}&artist_id={artist_id}", headers=headers
+        )
+        legacy_slots = (await response.json())["slots"]
+        check(bool(legacy_slots), "нет свободных слотов для проверки бывшего done")
+
+        def legacy_payload(slot: str) -> dict:
+            return {
+                "sketch_id": legacy_id,
+                "artist_id": artist_id,
+                "date": date,
+                "time": slot,
+                "name": "Бывший Набит",
+                "phone": "+7 900 777-88-99",
+                "comment": "бывший done",
+            }
+
+        response = await client.post(
+            "/api/bookings", json=legacy_payload(legacy_slots[0]), headers=headers
+        )
+        check(response.status == 400, "запись на закончившийся эскиз прошла")
+
+        # Админ добавляет 2 шт.: старый «набит» больше не мешает
+        response = await client.post(
+            f"/api/admin/sketches/{legacy_id}/update",
+            json={"quantity": 2},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"завоз бывшему done: {response.status}")
+        saved = await sketches.get(legacy_id)
+        check(
+            int(saved["quantity"] or 0) == 2 and saved["status"] == "available",
+            "завоз не открыл эскиз со старым статусом done",
+        )
+
+        # Запись проходит и списывает одну штуку
+        response = await client.post(
+            "/api/bookings", json=legacy_payload(legacy_slots[0]), headers=headers
+        )
+        check(response.status == 200, f"запись после завоза: {response.status}")
+        legacy_booking = (await response.json())["id"]
+        saved = await sketches.get(legacy_id)
+        check(int(saved["quantity"] or 0) == 1, "запись не списала единицу")
+
+        # Завершение записи не ставит «набит» и не трогает остаток
+        response = await client.post(
+            f"/api/admin/bookings/{legacy_booking}/status",
+            json={"status": "done"},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"завершение записи: {response.status}")
+        saved = await sketches.get(legacy_id)
+        check(
+            int(saved["quantity"] or 0) == 1,
+            "завершение записи изменило остаток эскиза",
+        )
+        check(
+            saved["status"] == "available",
+            "завершение записи пометило эскиз «набитым»",
+        )
+
+        # Остаток есть — эскиз по-прежнему продаётся
+        response = await client.get(
+            f"/api/slots?date={date}&artist_id={artist_id}", headers=headers
+        )
+        next_slots = (await response.json())["slots"]
+        check(bool(next_slots), "после завершения записи не осталось слотов")
+        response = await client.post(
+            "/api/bookings", json=legacy_payload(next_slots[0]), headers=headers
+        )
+        check(
+            response.status == 200,
+            f"после done эскиз перестал продаваться: {response.status}",
+        )
+        legacy_second = (await response.json())["id"]
+
+        # убираем за собой
+        for legacy_booking_id in (legacy_booking, legacy_second):
+            response = await client.delete(
+                f"/api/admin/bookings/{legacy_booking_id}", headers=admin_headers
+            )
+            check(
+                response.status == 200,
+                "не удалось убрать запись бывшего набитого эскиза",
+            )
+        response = await client.delete(
+            f"/api/admin/sketches/{legacy_id}", headers=admin_headers
+        )
+        check(response.status == 200, "не удалось убрать бывший набитый эскиз")
 
         # ---------- кабинет мастера ----------
 

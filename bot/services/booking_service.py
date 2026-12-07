@@ -15,7 +15,7 @@ from bot.database.repositories.artists import ArtistRepository
 from bot.database.repositories.blocked_slots import BlockedSlotRepository
 from bot.database.repositories.bookings import BookingRepository
 from bot.database.repositories.closed_days import ClosedDayRepository
-from bot.database.repositories.sketches import SketchRepository
+from bot.database.repositories.sketches import SketchRepository, is_available
 from bot.utils.slots import future_days, is_past_slot, work_slots
 
 # Режимы очистки записей: какой набор статусов удаляется
@@ -182,9 +182,10 @@ class BookingService:
             if sketch is None or not sketch["is_active"]:
                 raise BookingError("Эскиз больше недоступен.")
             # Склад: пока остаток > 0, одну и ту же работу можно заказать
-            # несколько раз (на разные слоты). Точно ту же проверку делает
-            # атомарный reserve() внутри транзакции ниже.
-            if int(sketch["quantity"] or 0) <= 0 or sketch["status"] == "done":
+            # несколько раз (на разные слоты). Наличие считаем только по
+            # quantity и is_active — статус «набит» больше не существует.
+            # Точно ту же проверку делает атомарный reserve() внутри транзакции.
+            if not is_available(sketch):
                 raise BookingError(SKETCH_OUT_OF_STOCK)
         elif not form.get("custom_photo_id") and not form.get("comment"):
             raise BookingError("Опишите идею или прикрепите референс.")
@@ -245,17 +246,15 @@ class BookingService:
             if notify_client:
                 await self.bookings.mark_unseen(booking_id)
             if sketch_id:
-                if status == "done":
-                    # Штука уже списана при создании записи — количество не
-                    # возвращаем, только помечаем эскиз «набит» (навсегда).
-                    await self.sketches.set_status(int(sketch_id), "done")
-                elif status in {"declined", "cancelled"}:
+                if status in {"declined", "cancelled"}:
                     # Возврат на склад — только если запись его реально держала:
                     # иначе повторная смена статуса (declined → cancelled)
                     # надула бы остаток.
                     if previous in ACTIVE_STATUSES:
                         await self.sketches.release(int(sketch_id))
-                # confirmed: количество уже списано, статус эскиза не трогаем
+                # confirmed/done: количество уже списано при создании, эскиз не
+                # трогаем. «Набит» больше не ставится, поэтому завершение записи
+                # не блокирует эскиз — он остаётся доступным, пока есть остаток.
 
     # ---------- удаление ----------
 

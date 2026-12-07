@@ -347,23 +347,33 @@
     return Math.max(0, Math.floor(value));
   }
 
-  /** Эскиз можно записать: `status === "available"` и, если остаток известен, он > 0. */
+  /**
+   * Эскиз можно записать: единственный источник правды — количество (`quantity > 0`).
+   * Поля нет (старый сервер) — фолбэк на `status === "available"`.
+   */
   function sketchAvailable(item) {
-    if (!item || item.status !== "available") return false;
+    if (!item) return false;
     const quantity = sketchQuantity(item);
-    return quantity === null || quantity > 0;
+    if (quantity !== null) return quantity > 0;
+    return item.status === "available";
   }
 
-  /** Остаток закончился — только если сервер реально прислал `quantity = 0`. */
+  /**
+   * Остаток закончился: `quantity = 0`; у старого сервера без `quantity` —
+   * любой явно присланный статус, кроме «available» (в т.ч. старый «done»).
+   * Работы из галереи мастера приходят без статуса и количества — они не «закончились».
+   */
   function sketchSoldOut(item) {
+    if (!item) return false;
     const quantity = sketchQuantity(item);
-    return quantity !== null && quantity <= 0 && item?.status !== "done";
+    if (quantity !== null) return quantity <= 0;
+    return typeof item.status === "string" && item.status !== "available";
   }
 
-  /** Подпись остатка: «1 шт.» / «N шт.»; `null` — показывать нечего. */
+  /** Остаток на карточке: «1 шт.» / «N шт.» / «0 шт.», если сервер прислал количество. */
   function sketchStockText(item) {
     const quantity = sketchQuantity(item);
-    if (quantity === null || quantity <= 0) return null;
+    if (quantity === null) return null;
     return `${quantity} шт.`;
   }
 
@@ -372,19 +382,13 @@
     return /закончил|sold\s*out/i.test(String(error?.message || ""));
   }
 
-  /** Бейдж статуса эскиза: «Закончился» / «Забронирован» / «Набит». */
+  /**
+   * Бейдж на карточке эскиза: только «Закончился» (когда остатка нет).
+   * Статусов «Набит» и «Забронирован» больше нет — всё решает количество.
+   */
   function sketchTag(item) {
-    if (!item) return null;
-    if (sketchSoldOut(item)) {
-      return el("span", { class: "tag tag--busy tag--soldout" }, "Закончился");
-    }
-    if (item.status === "available") return null;
-    const booked = item.status === "booked";
-    return el(
-      "span",
-      { class: `tag tag--busy ${booked ? "tag--booked" : "tag--tattooed"}` },
-      booked ? "Забронирован" : "Набит"
-    );
+    if (!sketchSoldOut(item)) return null;
+    return el("span", { class: "tag tag--busy tag--soldout" }, "Закончился");
   }
 
   /**
@@ -396,7 +400,7 @@
     if (options.staticView) classes.push("sketch--static");
     else classes.push("sketch--tap");
     if (options.selected) classes.push("is-selected");
-    // Остаток кончился: карточку приглушаем, запись по ней не начнётся.
+    // Остаток кончился: фото приглушаем через .sketch--soldout, но карточка открывается.
     if (sketchSoldOut(item)) classes.push("sketch--soldout");
 
     const attrs = { class: classes.join(" ") };
@@ -427,6 +431,8 @@
 
     const stockText = options.showStock === false ? null : sketchStockText(item);
     const quantity = sketchQuantity(item);
+    // Последний экземпляр — акцент, «0 шт.» — приглушённый.
+    const stockClass = quantity === 1 ? " is-low" : quantity === 0 ? " is-out" : "";
 
     const body = el(
       "div",
@@ -436,13 +442,7 @@
         ? null
         : el("div", { class: "sketch__price" }, item.price_label),
       stockText
-        ? el(
-            "div",
-            {
-              class: `sketch__stock${quantity === 1 ? " is-low" : ""}`,
-            },
-            stockText
-          )
+        ? el("div", { class: `sketch__stock${stockClass}` }, stockText)
         : null,
       options.showSize !== false && item.size
         ? el("div", { class: "sketch__meta" }, item.size)
@@ -888,22 +888,23 @@
     const soldOut = sketchSoldOut(item);
     const quantity = sketchQuantity(item);
 
-    // Строку «В наличии» показываем только если сервер прислал quantity (API v4).
+    // «В наличии: N шт.» либо «Закончился». Строку показываем, только если сервер
+    // прислал количество (старый API без `quantity` — смотрим на статус).
     const stockRow =
       quantity === null
         ? null
         : el(
             "div",
             { class: "info-row" },
-            el("span", { class: "dim" }, "В наличии"),
+            el("span", { class: "dim" }, soldOut ? "Наличие" : "В наличии"),
             el(
               "span",
               { class: `sheet__stock${soldOut ? " is-out" : ""}`.trim() },
-              `${quantity} шт.`
+              soldOut ? "Закончился" : `${quantity} шт.`
             )
           );
 
-    // Записаться можно только у доступного эскиза: при остатке 0 — disabled.
+    // Карточка открывается и у закончившегося эскиза — записаться можно только при остатке > 0.
     const action = available
       ? btn("Записаться на этот эскиз", "primary", () => {
           setSketch(item);
@@ -912,9 +913,7 @@
           S.step = 1;
           renderBooking();
         })
-      : soldOut
-        ? btn("Эскиз закончился", "ghost", () => {}, { disabled: true })
-        : btn("Эскиз занят", "ghost", () => {}, { disabled: true });
+      : btn("Эскиз закончился", "ghost", () => {}, { disabled: true });
 
     fill(
       sheetBody,
@@ -954,7 +953,7 @@
         ? el(
             "p",
             { class: "sheet__note" },
-            "Все экземпляры этого эскиза уже забронированы. Выберите другой эскиз — или опишите свою идею."
+            "Эскиз закончился. Выберите другой эскиз — или опишите свою идею."
           )
         : null,
       el("div", { class: "hr" }),

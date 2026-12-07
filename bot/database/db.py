@@ -110,25 +110,32 @@ class Database:
         """Склад эскизов: колонка sketches.quantity (остаток в наличии, 0…999).
 
         Старые базы количества не знают. Для них считаем: свободный эскиз —
-        1 шт., забронированный или уже набитый — 0 шт. Статусы не трогаем,
-        чтобы каталог вёл себя как раньше.
+        1 шт., остальные — 0 шт. После этого (и на каждом старте) статус
+        пересчитывается по остатку и видимости: он больше не про «набит», а
+        только для совместимости. Старые `done` превращаются в `booked`, а
+        завоз количества снова делает эскиз `available`.
         """
         columns = {
             str(row["name"])
             for row in await self.fetch_all("PRAGMA table_info(sketches)")
         }
-        if "quantity" in columns:
-            return
+        if "quantity" not in columns:
+            await self.conn.execute(
+                "ALTER TABLE sketches ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1"
+            )
+            await self.conn.execute(
+                "UPDATE sketches SET quantity = CASE "
+                "WHEN status = 'available' THEN 1 ELSE 0 END"
+            )
+            logger.info("Миграция: в sketches добавлена колонка quantity")
 
+        # Единственный источник правды — quantity + is_active
         await self.conn.execute(
-            "ALTER TABLE sketches ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1"
-        )
-        await self.conn.execute(
-            "UPDATE sketches SET quantity = CASE "
-            "WHEN status = 'available' THEN 1 ELSE 0 END"
+            "UPDATE sketches SET status = CASE "
+            "WHEN is_active = 1 AND quantity > 0 THEN 'available' "
+            "ELSE 'booked' END"
         )
         await self.conn.commit()
-        logger.info("Миграция: в sketches добавлена колонка quantity")
 
     async def _ensure_slot_uniqueness(self) -> None:
         """Убирает старые дубли записей и включает уникальность слотов.
@@ -174,8 +181,10 @@ class Database:
                     )
                     if not int(busy):
                         await self.conn.execute(
-                            "UPDATE sketches SET quantity = 1, status = 'available' "
-                            "WHERE id = ? AND status = 'booked' AND quantity = 0",
+                            "UPDATE sketches SET quantity = 1, "
+                            "status = CASE WHEN is_active = 1 THEN 'available' "
+                            "ELSE 'booked' END "
+                            "WHERE id = ? AND quantity = 0",
                             (sketch_id,),
                         )
 

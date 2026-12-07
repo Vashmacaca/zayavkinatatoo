@@ -84,6 +84,7 @@ async def run() -> None:
 
         sketch = await sketches.get(sketch_id)
         assert sketch["status"] == "booked", sketch["status"]
+        assert int(sketch["quantity"] or 0) == 0, sketch["quantity"]
         assert await bookings.slot_busy(date, time)
 
         # 4. двойная запись на тот же слот не проходит
@@ -223,7 +224,7 @@ async def run() -> None:
         await blocked.remove(date, manual_slot)
         assert manual_slot in await service.free_slots(date), "час не освободился"
 
-        # 9. выполненная запись переводит эскиз в «набит»
+        # 9. завершение записи не ставит «набит» и не блокирует эскиз
         taken_all = await bookings.taken_times(date)
         free_left = [
             slot for slot in await service.free_slots(date) if slot not in taken_all
@@ -248,8 +249,16 @@ async def run() -> None:
         assert await bookings.planned_sum() == 8000
         await service.change_status(second, "done")
         sketch = await sketches.get(sketch_id)
-        assert sketch["status"] == "done", sketch["status"]
+        # «Набит» больше не ставится: при завершении записи эскиз не меняется
+        assert sketch["status"] == "booked", sketch["status"]
+        assert int(sketch["quantity"] or 0) == 0, sketch["quantity"]
         assert await bookings.done_sum() == 8000
+
+        # завоз количества снова открывает эскиз — бывший «набит» не мешает
+        await sketches.set_quantity(sketch_id, 2)
+        sketch = await sketches.get(sketch_id)
+        assert sketch["status"] == "available", sketch["status"]
+        assert int(sketch["quantity"] or 0) == 2, sketch["quantity"]
 
         # 10. удаление записей
         extra_sketch = await sketches.create(

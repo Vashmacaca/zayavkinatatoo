@@ -24,7 +24,11 @@ from bot.database.repositories import (
     StyleRepository,
     UserRepository,
 )
-from bot.database.repositories.sketches import MAX_QUANTITY, MIN_QUANTITY
+from bot.database.repositories.sketches import (
+    MAX_QUANTITY,
+    MIN_QUANTITY,
+    quantity_status,
+)
 from bot.services.booking_service import CLEAN_MODES, BookingError, BookingService
 from bot.services.notifications import (
     notify_artist_cancelled,
@@ -239,6 +243,11 @@ async def _artist_item(artists: ArtistRepository, artist) -> dict:
     }
 
 
+def _sketch_status(row) -> str:
+    """Вычисляемый статус эскиза для API: значение `done` не используется."""
+    return quantity_status(int(row["quantity"] or 0), bool(row["is_active"]))
+
+
 def _admin_sketch_item(row) -> dict:
     return {
         "id": int(row["id"]),
@@ -247,7 +256,7 @@ def _admin_sketch_item(row) -> dict:
         "description": row["description"],
         "size": row["size_cm"],
         "price": int(row["price"] or 0),
-        "status": row["status"],
+        "status": _sketch_status(row),
         "quantity": int(row["quantity"] or 0),
         "is_active": bool(row["is_active"]),
         "photo_url": media_url("sketch", int(row["id"]))
@@ -343,7 +352,7 @@ async def sketches(request: web.Request) -> web.Response:
                 "size": row["size_cm"],
                 "price": int(row["price"] or 0),
                 "price_label": money(row["price"]) if int(row["price"] or 0) else "по договорённости",
-                "status": row["status"],
+                "status": _sketch_status(row),
                 "quantity": int(row["quantity"] or 0),
                 "photo_url": media_url("sketch", int(row["id"])),
             }

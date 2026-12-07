@@ -450,10 +450,27 @@
     return showContactsStep();
   }
 
+  /**
+   * Возврат в каталог «Эскизы»: выбранный эскиз сбрасываем (иначе шаг 1 покажет
+   * старую подсветку и активную «Далее»), кэш каталога `S.sketches` не трогаем.
+   */
+  function backToCatalog() {
+    setSketch(null);
+    S.step = 1;
+    S.artistIndex = 0;
+    showCatalog();
+  }
+
   function bookingHeader(title) {
     return topbar(() => {
+      // Шаг 2 с выбранным эскизом: «←» ведёт сразу в каталог, минуя шаг «Что будем бить?».
+      if (S.step === 2 && S.draft.sketch) {
+        backToCatalog();
+        return;
+      }
+      // Шаг 1 — в каталог (как раньше).
       if (S.step <= 1) {
-        showCatalog();
+        backToCatalog();
         return;
       }
       S.step -= 1;
@@ -813,8 +830,7 @@
         "div",
         { class: "stack" },
         btn("Выбрать другую работу", "primary", () => {
-          S.step = 1;
-          renderBooking();
+          backToCatalog();
         }),
         hasSketch
           ? btn("Своя идея, любой мастер", "ghost", () => {

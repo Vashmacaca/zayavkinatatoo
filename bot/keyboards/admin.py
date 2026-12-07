@@ -213,9 +213,10 @@ def sketch_admin_kb(sketch) -> InlineKeyboardMarkup:
     kb.button(text="📝 Название", callback_data=f"adm:sked:{sketch_id}:title")
     kb.button(text="📄 Описание", callback_data=f"adm:sked:{sketch_id}:description")
     kb.button(text="🖼 Заменить фото", callback_data=f"adm:sked:{sketch_id}:photo_id")
+    kb.button(text="📦 Количество", callback_data=f"adm:sked:{sketch_id}:quantity")
     kb.button(text=toggle, callback_data=f"adm:sk:toggle:{sketch_id}")
     kb.button(text="🗑 Удалить", callback_data=f"adm:sk:del:{sketch_id}")
-    kb.adjust(2, 2, 1, 1, 1)
+    kb.adjust(2, 2, 2, 1, 1)
 
     if sketch["status"] != "available":
         kb.row(

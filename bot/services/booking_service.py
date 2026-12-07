@@ -26,6 +26,13 @@ CLEAN_MODES: dict[str, tuple[str, ...]] = {
 }
 
 
+# Текст ошибки, когда склад эскиза пуст (показываем клиенту как есть)
+SKETCH_OUT_OF_STOCK = "Эскиз закончился. Выберите другой или загрузите свою идею."
+
+# Статусы записи, при которых эскиз уже списан со склада
+ACTIVE_STATUSES = ("new", "confirmed")
+
+
 class BookingError(Exception):
     """Ошибка, которую можно показать пользователю как есть."""
 
@@ -174,16 +181,18 @@ class BookingService:
             sketch = await self.sketches.get(int(sketch_id))
             if sketch is None or not sketch["is_active"]:
                 raise BookingError("Эскиз больше недоступен.")
-            if sketch["status"] != "available":
-                raise BookingError(
-                    "Эскиз уже забронирован. Выберите другой или загрузите свою идею."
-                )
+            # Склад: пока остаток > 0, одну и ту же работу можно заказать
+            # несколько раз (на разные слоты). Точно ту же проверку делает
+            # атомарный reserve() внутри транзакции ниже.
+            if int(sketch["quantity"] or 0) <= 0 or sketch["status"] == "done":
+                raise BookingError(SKETCH_OUT_OF_STOCK)
         elif not form.get("custom_photo_id") and not form.get("comment"):
             raise BookingError("Опишите идею или прикрепите референс.")
 
         # Всё, что ниже, выполняется атомарно: повторная проверка слота внутри
-        # транзакции + условная бронь эскиза + уникальный индекс в БД не дают
-        # двум клиентам занять одно и то же время у одного мастера.
+        # транзакции + атомарное списание эскиза со склада + уникальный индекс
+        # в БД не дают двум клиентам занять одно и то же время у одного мастера
+        # и не дают уйти в минус количеству эскиза.
         try:
             async with self.db.transaction():
                 if await self.bookings.slot_busy(date, time, artist_id):
@@ -191,12 +200,8 @@ class BookingService:
                         "Это время только что заняли. Выберите другой слот."
                     )
 
-                if sketch_id and not await self.sketches.book_if_available(
-                    int(sketch_id)
-                ):
-                    raise BookingError(
-                        "Эскиз уже забронирован. Выберите другой или загрузите свою идею."
-                    )
+                if sketch_id and not await self.sketches.reserve(int(sketch_id)):
+                    raise BookingError(SKETCH_OUT_OF_STOCK)
 
                 booking_id = await self.bookings.create(
                     user_id=user_id,
@@ -233,6 +238,7 @@ class BookingService:
         if booking["status"] == status:
             raise BookingError("У записи уже такой статус.")
 
+        previous = str(booking["status"])
         sketch_id = booking["sketch_id"]
         async with self.db.transaction():
             await self.bookings.set_status(booking_id, status)
@@ -240,11 +246,16 @@ class BookingService:
                 await self.bookings.mark_unseen(booking_id)
             if sketch_id:
                 if status == "done":
+                    # Штука уже списана при создании записи — количество не
+                    # возвращаем, только помечаем эскиз «набит» (навсегда).
                     await self.sketches.set_status(int(sketch_id), "done")
                 elif status in {"declined", "cancelled"}:
-                    await self.sketches.set_status(int(sketch_id), "available")
-                elif status == "confirmed":
-                    await self.sketches.set_status(int(sketch_id), "booked")
+                    # Возврат на склад — только если запись его реально держала:
+                    # иначе повторная смена статуса (declined → cancelled)
+                    # надула бы остаток.
+                    if previous in ACTIVE_STATUSES:
+                        await self.sketches.release(int(sketch_id))
+                # confirmed: количество уже списано, статус эскиза не трогаем
 
     # ---------- удаление ----------
 
@@ -255,8 +266,8 @@ class BookingService:
             raise BookingError("Запись не найдена.")
 
         async with self.db.transaction():
-            if booking["status"] in {"new", "confirmed"} and booking["sketch_id"]:
-                await self.sketches.set_status(int(booking["sketch_id"]), "available")
+            if booking["status"] in ACTIVE_STATUSES and booking["sketch_id"]:
+                await self.sketches.release(int(booking["sketch_id"]))
             await self.bookings.delete(booking_id)
 
     async def purge(self, statuses: tuple[str, ...]) -> int:
@@ -266,8 +277,8 @@ class BookingService:
         async with self.db.transaction():
             rows = await self.bookings.delete_by_statuses(tuple(statuses))
             for row in rows:
-                if row["status"] in {"new", "confirmed"} and row["sketch_id"]:
-                    await self.sketches.set_status(int(row["sketch_id"]), "available")
+                if row["status"] in ACTIVE_STATUSES and row["sketch_id"]:
+                    await self.sketches.release(int(row["sketch_id"]))
         return len(rows)
 
     async def cancel_by_client(self, booking_id: int, user_id: int) -> None:

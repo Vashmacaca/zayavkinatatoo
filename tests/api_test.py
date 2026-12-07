@@ -527,6 +527,10 @@ async def run() -> None:
             "админский список эскизов неверен",
         )
         check(admin_sketches[0]["photo_url"], "нет ссылки на фото эскиза")
+        check(
+            admin_sketches[0]["quantity"] == 1,
+            "у нового эскиза должен быть остаток 1 шт.",
+        )
 
         response = await client.get(admin_sketches[0]["photo_url"])
         check(response.status == 200, "фото эскиза не отдаётся")
@@ -823,6 +827,189 @@ async def run() -> None:
         )
         check(response.status == 200, f"удаление стиля: {response.status}")
         check(await sketches.get(sketch2) is None, "эскиз удалённого стиля остался")
+
+        # ---------- склад эскизов (quantity) ----------
+
+        # 29a. после отмены на шаге 8 эскиз вернулся на склад с остатком 1
+        saved = await sketches.get(sketch_id)
+        check(
+            int(saved["quantity"] or 0) == 1,
+            "после отмены у эскиза должен быть остаток 1",
+        )
+
+        # 29b. создание эскиза с quantity=2
+        response = await client.post(
+            "/api/admin/sketches",
+            json={
+                "style_id": style_id,
+                "title": "Склад",
+                "description": "проверка количества",
+                "price": 3000,
+                "quantity": 2,
+            },
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"создание эскиза с quantity: {response.status}")
+        stock_id = (await response.json())["id"]
+
+        response = await client.get(
+            f"/api/admin/sketches?style_id={style_id}", headers=admin_headers
+        )
+        stock_row = next(
+            item
+            for item in (await response.json())["items"]
+            if item["id"] == stock_id
+        )
+        check(stock_row["quantity"] == 2, "quantity не пришёл в админский список")
+
+        response = await client.get("/api/sketches", headers=headers)
+        stock_catalog = {
+            item["id"]: item for item in (await response.json())["items"]
+        }
+        check(stock_catalog[stock_id]["quantity"] == 2, "quantity не пришёл в каталог")
+
+        response = await client.get(
+            f"/api/slots?date={date}&artist_id={artist_id}", headers=headers
+        )
+        stock_slots = (await response.json())["slots"]
+        check(len(stock_slots) >= 3, "для теста склада мало свободных слотов")
+
+        async def book_stock(slot: str):
+            return await client.post(
+                "/api/bookings",
+                json={
+                    "sketch_id": stock_id,
+                    "artist_id": artist_id,
+                    "date": date,
+                    "time": slot,
+                    "name": "Склад Тест",
+                    "phone": "+7 900 555-66-77",
+                    "comment": "склад",
+                },
+                headers=headers,
+            )
+
+        # 29c. две записи списывают склад до нуля
+        stock_bookings = []
+        for stock_slot in stock_slots[:2]:
+            response = await book_stock(stock_slot)
+            check(response.status == 200, f"запись со склада: {response.status}")
+            stock_bookings.append((await response.json())["id"])
+
+        saved = await sketches.get(stock_id)
+        check(int(saved["quantity"] or 0) == 0, "две записи не списали склад")
+        check(saved["status"] == "booked", "эскиз не закрылся после списания")
+
+        response = await client.get("/api/sketches", headers=headers)
+        stock_catalog = {
+            item["id"]: item for item in (await response.json())["items"]
+        }
+        check(
+            stock_catalog[stock_id]["quantity"] == 0
+            and stock_catalog[stock_id]["status"] == "booked",
+            "каталог не показал нулевой остаток",
+        )
+
+        # 29d. третья запись — «эскиз закончился»
+        response = await book_stock(stock_slots[2])
+        check(
+            response.status == 400,
+            f"третья запись: ожидали 400, получили {response.status}",
+        )
+        error = await response.json()
+        check(
+            "закончился" in error.get("error", ""),
+            f"непонятный текст ошибки склада: {error}",
+        )
+
+        # 29e. отмена возвращает единицу — эскиз снова доступен
+        response = await client.post(
+            f"/api/bookings/{stock_bookings[0]}/cancel", headers=headers
+        )
+        check(response.status == 200, f"отмена записи со склада: {response.status}")
+        saved = await sketches.get(stock_id)
+        check(int(saved["quantity"] or 0) == 1, "отмена не вернула единицу")
+        check(
+            saved["status"] == "available",
+            "эскиз не вернулся в продажу после отмены",
+        )
+
+        # 29f. админская корректировка: 0 закрывает эскиз
+        response = await client.post(
+            f"/api/admin/sketches/{stock_id}/update",
+            json={"quantity": 0},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"обнуление склада: {response.status}")
+        saved = await sketches.get(stock_id)
+        check(
+            int(saved["quantity"] or 0) == 0 and saved["status"] == "booked",
+            "обнуление склада не закрыло эскиз",
+        )
+        response = await book_stock(stock_slots[2])
+        check(response.status == 400, "запись с нулевым остатком прошла")
+
+        # 29g. завоз 5 шт. разблокирует эскиз
+        response = await client.post(
+            f"/api/admin/sketches/{stock_id}/update",
+            json={"quantity": 5},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"завоз 5 шт.: {response.status}")
+        saved = await sketches.get(stock_id)
+        check(
+            int(saved["quantity"] or 0) == 5 and saved["status"] == "available",
+            "завоз 5 шт. не открыл эскиз",
+        )
+        response = await book_stock(stock_slots[2])
+        check(response.status == 200, f"запись после завоза: {response.status}")
+        stock_bookings.append((await response.json())["id"])
+        saved = await sketches.get(stock_id)
+        check(
+            int(saved["quantity"] or 0) == 4,
+            "запись не списала единицу после завоза",
+        )
+
+        # 29h. валидация количества: 0…999
+        for bad_quantity in (-1, 1000, "abc"):
+            response = await client.post(
+                f"/api/admin/sketches/{stock_id}/update",
+                json={"quantity": bad_quantity},
+                headers=admin_headers,
+            )
+            check(
+                response.status == 400,
+                f"количество {bad_quantity!r}: ожидали 400, "
+                f"получили {response.status}",
+            )
+            error = await response.json()
+            check(
+                "Количество" in error.get("error", ""),
+                "непонятный текст ошибки количества",
+            )
+
+        response = await client.post(
+            "/api/admin/sketches",
+            json={
+                "style_id": style_id,
+                "title": "Склад 2",
+                "price": 100,
+                "quantity": 1000,
+            },
+            headers=admin_headers,
+        )
+        check(response.status == 400, "quantity=1000 при создании принят")
+
+        # 29i. убираем тестовые записи и эскиз
+        for stock_booking in stock_bookings:
+            response = await client.delete(
+                f"/api/admin/bookings/{stock_booking}", headers=admin_headers
+            )
+            check(response.status == 200, "не удалось убрать запись склада")
+        response = await client.delete(
+            f"/api/admin/sketches/{stock_id}", headers=admin_headers
+        )
+        check(response.status == 200, f"удаление эскиза склада: {response.status}")
 
         # ---------- кабинет мастера ----------
 

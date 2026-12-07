@@ -137,6 +137,24 @@
   font-weight: 800;
 }
 
+/* «В наличии: N шт.» в шторке эскиза */
+.sheet__stock {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sheet__stock.is-out {
+  color: var(--red);
+}
+
+/* пояснение под шторкой, когда остаток кончился */
+.sheet__note {
+  margin: var(--space-3) 0 0;
+  font-size: var(--font-sm);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
 .sheet__actions {
   display: grid;
   gap: var(--space-2);
@@ -384,6 +402,33 @@ body.has-cta .toast {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* остаток эскиза на карточке: «1 шт.» / «N шт.» */
+.sketch__stock {
+  margin-top: var(--space-1);
+  font-size: var(--font-xs);
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* последний экземпляр — акцент, чтобы был заметен */
+.sketch__stock.is-low {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* эскиз закончился: фото приглушено, бейдж «Закончился», запись не открывается */
+.sketch--soldout .sketch__photo {
+  opacity: 0.55;
+}
+
+.tag--busy.tag--soldout {
+  color: var(--muted);
+  border-color: var(--border);
 }
 
 /* подсветка выбранной карточки эскиза (резерв для шага мастера) */

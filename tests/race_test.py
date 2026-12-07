@@ -131,6 +131,224 @@ async def test_race() -> None:
         await db.close()
 
 
+async def test_quantity_race() -> None:
+    """Склад: quantity=2 и три одновременные заявки — проходят ровно две."""
+    db = Database(Path(tempfile.mkdtemp(prefix="stock-")) / "db.sqlite")
+    await db.connect()
+    try:
+        users = UserRepository(db)
+        styles = StyleRepository(db)
+        sketches = SketchRepository(db)
+        artists = ArtistRepository(db)
+        service = build_service(db)
+
+        user = await users.ensure(200, "stock", "Тест")
+        user_id = int(user["id"])
+        style_id = await styles.create("Стиль", "🎨")
+        artist = await artists.create("Аня")
+        sketch_id = await sketches.create(
+            style_id, "Склад", "photo-s", price=1000, quantity=2
+        )
+
+        # День, где у мастера хватает свободных часов на все проверки
+        date = ""
+        times: list[str] = []
+        for day in reversed(future_days()):
+            free = await service.free_slots(day, artist_id=artist)
+            if len(free) >= 3:
+                date, times = day, free[:3]
+                break
+        check(bool(date), "нет дня с тремя свободными слотами")
+
+        # 1. Три одновременные заявки на разные слоты, остаток = 2
+        results = await asyncio.gather(
+            *(
+                service.create(user_id, payload(date, time, sketch_id, artist))
+                for time in times[:3]
+            ),
+            return_exceptions=True,
+        )
+        ok = [r for r in results if isinstance(r, int)]
+        errors = [r for r in results if isinstance(r, BookingError)]
+        check(len(ok) == 2, f"должны пройти ровно две заявки, прошло {len(ok)}")
+        check(len(errors) == 1, f"третья заявка должна упасть: {results}")
+        check(
+            "закончился" in str(errors[0]),
+            f"непонятный текст ошибки склада: {errors[0]}",
+        )
+
+        sketch = await sketches.get(sketch_id)
+        check(int(sketch["quantity"] or 0) == 0, "остаток должен стать 0")
+        check(sketch["status"] == "booked", "эскиз должен закрыться (booked)")
+        check(
+            await sketches.reserve(sketch_id) is False,
+            "reserve при нулевом остатке должен падать",
+        )
+
+        # 2. Отмена возвращает единицу, эскиз снова доступен
+        await service.change_status(ok[0], "cancelled")
+        sketch = await sketches.get(sketch_id)
+        check(int(sketch["quantity"] or 0) == 1, "отмена не вернула единицу")
+        check(sketch["status"] == "available", "эскиз не вернулся в продажу")
+
+        # повторная смена статуса не должна вернуть единицу ещё раз
+        await service.change_status(ok[0], "declined")
+        sketch = await sketches.get(sketch_id)
+        check(
+            int(sketch["quantity"] or 0) == 1,
+            "повторная смена статуса надула остаток",
+        )
+
+        # подтверждение количество не меняет
+        await service.change_status(ok[1], "confirmed")
+        sketch = await sketches.get(sketch_id)
+        check(
+            int(sketch["quantity"] or 0) == 1,
+            "подтверждение записи изменило остаток",
+        )
+
+        # 3. Освободившаяся единица продаётся на свободный слот
+        free_again = await service.free_slots(date, artist_id=artist)
+        check(bool(free_again), "после отмены не осталось свободных слотов")
+        extra = await service.create(
+            user_id, payload(date, free_again[0], sketch_id, artist)
+        )
+        check(extra > 0, "свободная единица не продалась")
+        sketch = await sketches.get(sketch_id)
+        check(int(sketch["quantity"] or 0) == 0, "остаток должен снова стать 0")
+
+        # 4. Админский завоз и корректировка пересчитывают статус
+        await sketches.set_quantity(sketch_id, 5)
+        sketch = await sketches.get(sketch_id)
+        check(
+            int(sketch["quantity"] or 0) == 5 and sketch["status"] == "available",
+            "завоз 5 шт. не открыл эскиз",
+        )
+
+        await sketches.set_quantity(sketch_id, 0)
+        sketch = await sketches.get(sketch_id)
+        check(sketch["status"] == "booked", "нулевой остаток должен закрыть эскиз")
+
+        await sketches.update(sketch_id, quantity=3)
+        sketch = await sketches.get(sketch_id)
+        check(
+            int(sketch["quantity"] or 0) == 3 and sketch["status"] == "available",
+            "update количества не пересчитал статус",
+        )
+
+        # 5. Скрытие: эскиз не продаётся, показ — по остатку
+        await sketches.set_active(sketch_id, False)
+        check(
+            (await sketches.get(sketch_id))["status"] == "booked",
+            "скрытый эскиз остался в продаже",
+        )
+        await sketches.set_active(sketch_id, True)
+        check(
+            (await sketches.get(sketch_id))["status"] == "available",
+            "показ эскиза не вернул его в продажу",
+        )
+
+        # 6. «Набит» — навсегда: возврат и заказ невозможны
+        await sketches.set_status(sketch_id, "done")
+        check(
+            await sketches.release(sketch_id) is False,
+            "done-эскиз не должен принимать возврат",
+        )
+        check(
+            int((await sketches.get(sketch_id))["quantity"] or 0) == 3,
+            "release изменил остаток done-эскиза",
+        )
+        check(
+            await sketches.reserve(sketch_id) is False,
+            "done-эскиз нельзя заказать",
+        )
+        await sketches.set_quantity(sketch_id, 7)
+        check(
+            (await sketches.get(sketch_id))["status"] == "done",
+            "set_quantity не должен оживлять done-эскиз",
+        )
+
+        # 7. Некорректное количество не принимается
+        for bad in (-1, 1000):
+            try:
+                await sketches.set_quantity(sketch_id, bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"количество {bad} должно отклоняться")
+
+        print("STOCK OK: quantity=2, атомарное списание, возврат и завоз")
+    finally:
+        await db.close()
+
+
+async def test_migration_quantity() -> None:
+    """Старая база без quantity: колонка и остатки по статусам."""
+    path = Path(tempfile.mkdtemp(prefix="migrate-stock-")) / "old.sqlite"
+
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE sketches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            style_id INTEGER, title TEXT, description TEXT DEFAULT '',
+            size_cm TEXT DEFAULT '', price INTEGER DEFAULT 0,
+            photo_id TEXT DEFAULT '', status TEXT DEFAULT 'available',
+            is_active INTEGER DEFAULT 1, created_at TEXT
+        );
+        INSERT INTO sketches (style_id, title, photo_id, status)
+            VALUES (1, 'Свободный', 'p1', 'available');
+        INSERT INTO sketches (style_id, title, photo_id, status)
+            VALUES (1, 'Забронирован', 'p2', 'booked');
+        INSERT INTO sketches (style_id, title, photo_id, status)
+            VALUES (1, 'Набит', 'p3', 'done');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    db = Database(path)
+    await db.connect()
+    try:
+        columns = {
+            str(row["name"])
+            for row in await db.fetch_all("PRAGMA table_info(sketches)")
+        }
+        check("quantity" in columns, "миграция не добавила колонку quantity")
+
+        rows = await db.fetch_all("SELECT title, status, quantity FROM sketches")
+        expected = {"Свободный": 1, "Забронирован": 0, "Набит": 0}
+        for row in rows:
+            check(
+                int(row["quantity"]) == expected[str(row["title"])],
+                f"неверный остаток после миграции: {dict(row)}",
+            )
+        check(
+            {str(row["status"]) for row in rows} == {"available", "booked", "done"},
+            "миграция изменила статусы",
+        )
+    finally:
+        await db.close()
+
+    # Ставим свой остаток и перезапускаемся: миграция не должна его трогать
+    db = Database(path)
+    await db.connect()
+    await db.execute("UPDATE sketches SET quantity = 4 WHERE title = 'Набит'")
+    await db.close()
+
+    db = Database(path)
+    await db.connect()
+    try:
+        again = await db.fetch_all(
+            "SELECT quantity FROM sketches WHERE title = 'Набит'"
+        )
+        check(int(again[0]["quantity"]) == 4, "остаток испортился повторным стартом")
+    finally:
+        await db.close()
+
+    print("MIGRATION STOCK OK: quantity добавлен, старые статусы сохранены")
+
+
 async def test_migration_dedup() -> None:
     path = Path(tempfile.mkdtemp(prefix="migrate-")) / "old.sqlite"
 
@@ -204,7 +422,9 @@ async def test_migration_dedup() -> None:
 
 async def main() -> None:
     await test_race()
+    await test_quantity_race()
     await test_migration_dedup()
+    await test_migration_quantity()
 
 
 if __name__ == "__main__":

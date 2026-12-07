@@ -99,6 +99,8 @@
 
   const MAX_PRICE = 1000000;
 
+  const MAX_QUANTITY = 999;
+
   /* ---------------- состояние ---------------- */
 
   const state = {
@@ -669,6 +671,70 @@
     }
   }
 
+  /* Поле «Количество, шт.»: целое 0…999 + inline-ошибка без отправки формы. */
+  function quantityField(options = {}) {
+    const initial = options.value === undefined || options.value === null ? 1 : options.value;
+    const input = el("input", {
+      class: "adm-input adm-input--qty",
+      type: "text",
+      inputmode: "numeric",
+      autocomplete: "off",
+      spellcheck: "false",
+      placeholder: "1",
+      value: String(initial),
+    });
+    const errorEl = el("div", { class: "adm-field__error", role: "alert" });
+    const node = el(
+      "div",
+      { class: "adm-field" },
+      el("label", { class: "adm-field__label" }, options.label || "Количество, шт."),
+      input,
+      el(
+        "div",
+        { class: "adm-hint" },
+        options.hint || `От 0 до ${MAX_QUANTITY}. 0 — эскиз закончился.`
+      ),
+      errorEl
+    );
+
+    const fieldRef = {
+      node,
+      input,
+      read: () => readQuantity(input.value),
+      clearError() {
+        errorEl.textContent = "";
+        errorEl.classList.remove("is-visible");
+        node.classList.remove("has-error");
+        input.removeAttribute("aria-invalid");
+      },
+      setError(message) {
+        errorEl.textContent = String(message || "Проверьте количество");
+        errorEl.classList.add("is-visible");
+        node.classList.add("has-error");
+        input.setAttribute("aria-invalid", "true");
+      },
+    };
+    input.addEventListener("input", () => fieldRef.clearError());
+    return fieldRef;
+  }
+
+  /* Возвращает { ok, value }; при ошибке — inline-ошибка и без запроса. */
+  function takeQuantity(fieldRef) {
+    try {
+      const value = fieldRef.read();
+      fieldRef.clearError();
+      return { ok: true, value };
+    } catch (error) {
+      fieldRef.setError(errMsg(error));
+      try {
+        fieldRef.input.focus();
+      } catch (focusError) {
+        /* ignore */
+      }
+      return { ok: false, value: null };
+    }
+  }
+
   /* 400 от API (занятый/неверный tg_id) — inline-ошибка + тост; прочее — как раньше. */
   function showArtistFormError(fieldRef, error) {
     if (!error || error.status !== 400) throw error;
@@ -815,6 +881,32 @@
     if (!value || value === "—" || value === "-") return "";
     if (value.length > 30) throw new Error("Размер: максимум 30 символов");
     return value;
+  }
+
+  /* Количество на складе: целое 0…999 (контракт v4). */
+  function readQuantity(raw) {
+    const cleaned = String(raw === null || raw === undefined ? "" : raw).replace(
+      /[\s\u00a0\u202f]/g,
+      ""
+    );
+    if (!cleaned) throw new Error("Количество: укажите число");
+    if (!/^\d+$/.test(cleaned)) throw new Error("Количество: только целое число");
+    const value = Number(cleaned);
+    if (!Number.isFinite(value)) throw new Error("Количество: только целое число");
+    if (value < 0 || value > MAX_QUANTITY) {
+      throw new Error(`Количество: от 0 до ${MAX_QUANTITY} шт.`);
+    }
+    return value;
+  }
+
+  /* Остаток из ответа API; фолбэк по статусу — для ответов без quantity. */
+  function sketchQuantity(item) {
+    const raw = item ? item.quantity : null;
+    const value = Number(raw);
+    if (raw !== null && raw !== undefined && raw !== "" && Number.isFinite(value)) {
+      return Math.min(MAX_QUANTITY, Math.max(0, Math.trunc(value)));
+    }
+    return item && item.status === "available" ? 1 : 0;
   }
 
   /* Telegram ID: пусто -> null, иначе только цифры (ведущий минус допустим), 5…15 цифр. */
@@ -1393,6 +1485,7 @@
     const badges = el(
       "div",
       { class: "adm-badges" },
+      stockBadge(item),
       el(
         "span",
         { class: `adm-status ${active ? "adm-status--confirmed" : "adm-status--muted"}` },
@@ -1439,8 +1532,75 @@
       "article",
       { class: `adm-card adm-sketch-card${active ? "" : " is-hidden"}` },
       el("div", { class: "adm-sketch" }, thumb, body),
+      stockRow(item),
       actions
     );
+  }
+
+  /* Бейдж остатка: «N шт.» либо «закончился» при нуле. */
+  function stockBadge(item) {
+    const quantity = sketchQuantity(item);
+    const empty = quantity === 0;
+    return el(
+      "span",
+      {
+        class: `adm-stock${empty ? " is-empty" : ""}`,
+        title: empty ? "Эскиз закончился" : `В наличии: ${quantity} шт.`,
+      },
+      empty ? "закончился" : `${quantity} шт.`
+    );
+  }
+
+  /* Быстрые кнопки «−1» / «+1»: сразу отправляют update с новым остатком. */
+  function stockRow(item) {
+    const quantity = sketchQuantity(item);
+    return el(
+      "div",
+      { class: "adm-stockrow" },
+      el("span", { class: "adm-stockrow__label" }, "Количество"),
+      el(
+        "div",
+        { class: "adm-stockrow__controls" },
+        btn("−1", "ghost", (event, node) => adjustQuantity(item, -1, node), {
+          small: true,
+          class: "adm-stockrow__btn",
+          ariaLabel: "Убрать одну штуку",
+          disabled: quantity <= 0,
+        }),
+        btn("+1", "ghost", (event, node) => adjustQuantity(item, 1, node), {
+          small: true,
+          class: "adm-stockrow__btn",
+          ariaLabel: "Добавить одну штуку",
+          disabled: quantity >= MAX_QUANTITY,
+        })
+      )
+    );
+  }
+
+  async function adjustQuantity(item, delta, button) {
+    const current = sketchQuantity(item);
+    const next = Math.min(MAX_QUANTITY, Math.max(0, current + delta));
+    if (next === current) {
+      toast(
+        delta > 0 ? `Максимум ${MAX_QUANTITY} шт.` : "Количество уже 0",
+        "error"
+      );
+      return;
+    }
+
+    const scroll = mainEl ? mainEl.scrollTop : 0;
+    const done = await busy(button, async () => {
+      await api(`/api/admin/sketches/${item.id}/update`, {
+        method: "POST",
+        body: JSON.stringify({ quantity: next }),
+      });
+      return true;
+    });
+    if (!done) return; // ошибка сервера уже показана тостом
+
+    toast(`Количество: ${next} шт.`, "ok");
+    await loadTab();
+    if (mainEl) mainEl.scrollTop = scroll;
   }
 
   function openSketchCreate() {
@@ -1483,6 +1643,10 @@
     const description = textArea({ placeholder: "Описание сюжета (необязательно)" });
     const size = textInput({ placeholder: "20×15 см", maxlength: 30 });
     const price = textInput({ placeholder: "15000", inputmode: "numeric" });
+    const quantity = quantityField({
+      value: 1,
+      hint: `Сколько эскизов в наличии (0–${MAX_QUANTITY}).`,
+    });
     const photo = uploadPicker({ kind: "sketch", label: "Фото эскиза" });
 
     const submit = btn(
@@ -1490,12 +1654,15 @@
       "primary",
       (event, node) =>
         busy(node, async () => {
+          const stock = takeQuantity(quantity);
+          if (!stock.ok) return;
           const payload = {
             style_id: Number(styleSelect.value),
             title: readText(title.value, { min: 2, max: 60, what: "Название" }),
             description: description.value.trim(),
             size: readSize(size.value),
             price: String(readDigits(price.value)),
+            quantity: stock.value,
           };
           if (photo.uploadId) payload.upload_id = photo.uploadId;
           await api("/api/admin/sketches", {
@@ -1511,7 +1678,7 @@
 
     openFormModal({
       title: "Новый эскиз",
-      subtitle: "Превью, стиль и цена",
+      subtitle: "Превью, стиль, цена и количество",
       body: el(
         "div",
         { class: "adm-form" },
@@ -1521,6 +1688,7 @@
         field("Описание", description),
         field("Размер", size, "До 30 символов, можно «—»"),
         field("Цена, ₽", price, "Только цифры"),
+        quantity.node,
         submit,
         btn("Отмена", "ghost", () => closeFormModal(), {
           block: true,
@@ -1539,6 +1707,7 @@
       value: item.price === null || item.price === undefined ? "" : String(item.price),
       inputmode: "numeric",
     });
+    const quantity = quantityField({ value: sketchQuantity(item) });
     const photo = uploadPicker({
       url: item.photo_url,
       kind: "sketch",
@@ -1550,11 +1719,14 @@
       "primary",
       (event, node) =>
         busy(node, async () => {
+          const stock = takeQuantity(quantity);
+          if (!stock.ok) return;
           const payload = {
             title: readText(title.value, { min: 2, max: 60, what: "Название" }),
             description: description.value.trim(),
             size: readSize(size.value),
             price: String(readDigits(price.value)),
+            quantity: stock.value,
           };
           if (photo.uploadId) payload.upload_id = photo.uploadId;
           await api(`/api/admin/sketches/${item.id}/update`, {
@@ -1578,6 +1750,7 @@
         field("Описание", description),
         field("Размер", size),
         field("Цена, ₽", price),
+        quantity.node,
         save,
         btn("Отмена", "ghost", () => closeFormModal(), {
           block: true,

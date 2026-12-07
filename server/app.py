@@ -24,6 +24,7 @@ from bot.database.repositories import (
     StyleRepository,
     UserRepository,
 )
+from bot.database.repositories.sketches import MAX_QUANTITY, MIN_QUANTITY
 from bot.services.booking_service import CLEAN_MODES, BookingError, BookingService
 from bot.services.notifications import (
     notify_artist_cancelled,
@@ -135,6 +136,26 @@ def _parse_tg_id(payload: dict) -> int | None:
     return int(text)
 
 
+def _parse_quantity(value: object) -> int:
+    """Количество эскиза из запроса админки: целое число от 0 до 999."""
+    if isinstance(value, bool):
+        raise ValueError("Количество должно быть целым числом от 0 до 999")
+    if isinstance(value, int):
+        quantity = value
+    elif isinstance(value, float) and value.is_integer():
+        quantity = int(value)
+    elif isinstance(value, str) and value.strip().isdigit():
+        quantity = int(value.strip())
+    else:
+        raise ValueError("Количество должно быть целым числом от 0 до 999")
+
+    if not MIN_QUANTITY <= quantity <= MAX_QUANTITY:
+        raise ValueError(
+            f"Количество должно быть от {MIN_QUANTITY} до {MAX_QUANTITY}"
+        )
+    return quantity
+
+
 async def _current_artist(request: web.Request):
     """Мастер, привязанный к Telegram ID текущего пользователя, или None."""
     db: Database = request.app["db"]
@@ -227,6 +248,7 @@ def _admin_sketch_item(row) -> dict:
         "size": row["size_cm"],
         "price": int(row["price"] or 0),
         "status": row["status"],
+        "quantity": int(row["quantity"] or 0),
         "is_active": bool(row["is_active"]),
         "photo_url": media_url("sketch", int(row["id"]))
         if row["photo_id"]
@@ -322,6 +344,7 @@ async def sketches(request: web.Request) -> web.Response:
                 "price": int(row["price"] or 0),
                 "price_label": money(row["price"]) if int(row["price"] or 0) else "по договорённости",
                 "status": row["status"],
+                "quantity": int(row["quantity"] or 0),
                 "photo_url": media_url("sketch", int(row["id"])),
             }
         )
@@ -996,6 +1019,8 @@ async def admin_sketch_create(request: web.Request) -> web.Response:
         title = parse_title(_text(payload, "title"))
         price = parse_price(_text(payload, "price"))
         size_cm = parse_size(_text(payload, "size"))
+        # Количество по умолчанию — 1 шт., диапазон 0…999
+        quantity = _parse_quantity(payload.get("quantity", 1))
         photo_id = ""
         upload_id = _text(payload, "upload_id")
         if upload_id:
@@ -1014,6 +1039,7 @@ async def admin_sketch_create(request: web.Request) -> web.Response:
         description=description,
         size_cm=size_cm,
         price=price,
+        quantity=quantity,
     )
     return web.json_response({"id": sketch_id})
 
@@ -1040,6 +1066,9 @@ async def admin_sketch_update(request: web.Request) -> web.Response:
             fields["size_cm"] = parse_size(_text(payload, "size"))
         if "price" in payload:
             fields["price"] = parse_price(_text(payload, "price"))
+        if "quantity" in payload:
+            # Завоз/корректировка склада: 0…999, статус пересчитает репозиторий
+            fields["quantity"] = _parse_quantity(payload.get("quantity"))
         if "upload_id" in payload and _text(payload, "upload_id"):
             fields["photo_id"] = _upload_photo_id(_text(payload, "upload_id"))
     except ValueError as exc:

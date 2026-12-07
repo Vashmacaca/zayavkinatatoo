@@ -335,9 +335,50 @@
     );
   }
 
-  /** Бейдж статуса эскиза: «Забронирован» / «Набит». */
+  /**
+   * Остаток эскиза из API v4. `null` — сервер старый и `quantity` не прислал
+   * (тогда доступность, как раньше, определяет только `status`).
+   */
+  function sketchQuantity(item) {
+    const raw = item?.quantity;
+    if (raw === null || raw === undefined || raw === "") return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return null;
+    return Math.max(0, Math.floor(value));
+  }
+
+  /** Эскиз можно записать: `status === "available"` и, если остаток известен, он > 0. */
+  function sketchAvailable(item) {
+    if (!item || item.status !== "available") return false;
+    const quantity = sketchQuantity(item);
+    return quantity === null || quantity > 0;
+  }
+
+  /** Остаток закончился — только если сервер реально прислал `quantity = 0`. */
+  function sketchSoldOut(item) {
+    const quantity = sketchQuantity(item);
+    return quantity !== null && quantity <= 0 && item?.status !== "done";
+  }
+
+  /** Подпись остатка: «1 шт.» / «N шт.»; `null` — показывать нечего. */
+  function sketchStockText(item) {
+    const quantity = sketchQuantity(item);
+    if (quantity === null || quantity <= 0) return null;
+    return `${quantity} шт.`;
+  }
+
+  /** Сервер отказал в записи, потому что эскиз только что закончился (400 от /api/bookings). */
+  function isSoldOutError(error) {
+    return /закончил|sold\s*out/i.test(String(error?.message || ""));
+  }
+
+  /** Бейдж статуса эскиза: «Закончился» / «Забронирован» / «Набит». */
   function sketchTag(item) {
-    if (!item || item.status === "available") return null;
+    if (!item) return null;
+    if (sketchSoldOut(item)) {
+      return el("span", { class: "tag tag--busy tag--soldout" }, "Закончился");
+    }
+    if (item.status === "available") return null;
     const booked = item.status === "booked";
     return el(
       "span",
@@ -355,6 +396,8 @@
     if (options.staticView) classes.push("sketch--static");
     else classes.push("sketch--tap");
     if (options.selected) classes.push("is-selected");
+    // Остаток кончился: карточку приглушаем, запись по ней не начнётся.
+    if (sketchSoldOut(item)) classes.push("sketch--soldout");
 
     const attrs = { class: classes.join(" ") };
     attrs["data-sketch-id"] = item.id;
@@ -382,6 +425,9 @@
       options.check ? el("span", { class: "sketch__check", "aria-hidden": "true" }, "✓") : null
     );
 
+    const stockText = options.showStock === false ? null : sketchStockText(item);
+    const quantity = sketchQuantity(item);
+
     const body = el(
       "div",
       { class: "sketch__body" },
@@ -389,6 +435,15 @@
       options.showPrice === false
         ? null
         : el("div", { class: "sketch__price" }, item.price_label),
+      stockText
+        ? el(
+            "div",
+            {
+              class: `sketch__stock${quantity === 1 ? " is-low" : ""}`,
+            },
+            stockText
+          )
+        : null,
       options.showSize !== false && item.size
         ? el("div", { class: "sketch__meta" }, item.size)
         : null
@@ -829,7 +884,37 @@
 
   function openSketch(item) {
     haptic("light");
-    const available = item.status === "available";
+    const available = sketchAvailable(item);
+    const soldOut = sketchSoldOut(item);
+    const quantity = sketchQuantity(item);
+
+    // Строку «В наличии» показываем только если сервер прислал quantity (API v4).
+    const stockRow =
+      quantity === null
+        ? null
+        : el(
+            "div",
+            { class: "info-row" },
+            el("span", { class: "dim" }, "В наличии"),
+            el(
+              "span",
+              { class: `sheet__stock${soldOut ? " is-out" : ""}`.trim() },
+              `${quantity} шт.`
+            )
+          );
+
+    // Записаться можно только у доступного эскиза: при остатке 0 — disabled.
+    const action = available
+      ? btn("Записаться на этот эскиз", "primary", () => {
+          setSketch(item);
+          closeSheet();
+          S.customOpen = false;
+          S.step = 1;
+          renderBooking();
+        })
+      : soldOut
+        ? btn("Эскиз закончился", "ghost", () => {}, { disabled: true })
+        : btn("Эскиз занят", "ghost", () => {}, { disabled: true });
 
     fill(
       sheetBody,
@@ -862,22 +947,18 @@
               el("span", { class: "dim" }, "Размер"),
               el("span", {}, item.size)
             )
-          : null
+          : null,
+        stockRow
       ),
+      soldOut
+        ? el(
+            "p",
+            { class: "sheet__note" },
+            "Все экземпляры этого эскиза уже забронированы. Выберите другой эскиз — или опишите свою идею."
+          )
+        : null,
       el("div", { class: "hr" }),
-      el(
-        "div",
-        { class: "sheet__actions" },
-        available
-          ? btn("Записаться на этот эскиз", "primary", () => {
-              setSketch(item);
-              closeSheet();
-              S.customOpen = false;
-              S.step = 1;
-              renderBooking();
-            })
-          : btn("Эскиз занят", "ghost", () => {}, { disabled: true })
-      )
+      el("div", { class: "sheet__actions" }, action)
     );
 
     sheet.hidden = false;
@@ -1834,7 +1915,19 @@
           });
           showSuccess(data);
         } catch (error) {
-          fail(error);
+          // Эскиз только что закончился (отмена/другая запись): кэш каталога устарел.
+          if (isSoldOutError(error)) {
+            S.sketches = [];
+            toast("Эскиз закончился — выберите другой", "error");
+            haptic("heavy");
+            if (S.draft.sketch) {
+              // Выбранной работы больше нет: возвращаем в каталог за новым эскизом.
+              backToCatalog();
+              return;
+            }
+          } else {
+            fail(error);
+          }
           sending = false;
           target.textContent = "Записаться";
           refreshReady();

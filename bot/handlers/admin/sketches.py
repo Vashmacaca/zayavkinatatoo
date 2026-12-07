@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from bot.database.db import Database
-from bot.database.repositories.sketches import SketchRepository
+from bot.database.repositories.sketches import SketchRepository, check_quantity
 from bot.database.repositories.styles import StyleRepository
 from bot.filters.is_admin import protect_admin_router
 from bot.keyboards.admin import (
@@ -37,6 +37,10 @@ FIELD_HINTS = {
     "description": "Отправьте новое описание. «-», чтобы очистить.",
     "size_cm": "Укажите размер, например: 12 см. «-», чтобы очистить.",
     "price": "Отправьте новую цену числом, например: 8000. «0» — по договорённости.",
+    "quantity": (
+        "Отправьте количество в наличии числом от 0 до 999.\n"
+        "«0» — эскиз закончился и не показывается клиентам."
+    ),
     "photo_id": "Отправьте новое фото эскиза.",
 }
 
@@ -49,6 +53,7 @@ def _card_text(sketch, style) -> str:
         f"Стиль: {style['emoji'] if style else '—'} "
         f"{esc(style['title']) if style else '—'}",
         f"Статус: {sketch_status_label(sketch['status'])}",
+        f"В наличии: <b>{int(sketch['quantity'] or 0)} шт.</b>",
         f"Цена: <b>{money(sketch['price']) if int(sketch['price'] or 0) else 'по договорённости'}</b>",
     ]
     if sketch["size_cm"]:
@@ -265,7 +270,7 @@ async def msg_photo_fallback(message: Message) -> None:
 # ---------- редактирование ----------
 
 
-@router.callback_query(F.data.regexp(r"^adm:sked:\d+:(title|description|size_cm|price|photo_id)$"))
+@router.callback_query(F.data.regexp(r"^adm:sked:\d+:(title|description|size_cm|price|photo_id|quantity)$"))
 async def cb_edit(call: CallbackQuery, db: Database, state: FSMContext) -> None:
     _, _, raw_id, field = call.data.split(":")
     sketch_id = int(raw_id)
@@ -328,6 +333,13 @@ async def msg_edit_value(message: Message, state: FSMContext, db: Database) -> N
         except ValueError as exc:
             await message.answer(str(exc), reply_markup=cancel_kb())
             return
+    elif field == "quantity":
+        # Склад: 0…999. Ноль означает «эскиз закончился»
+        try:
+            value = check_quantity(raw)
+        except ValueError as exc:
+            await message.answer(str(exc), reply_markup=cancel_kb())
+            return
     elif field == "photo_id":
         if message.photo:
             value = message.photo[-1].file_id
@@ -340,7 +352,11 @@ async def msg_edit_value(message: Message, state: FSMContext, db: Database) -> N
         await state.clear()
         return
 
-    await sketches.update(sketch_id, **{field: value})
+    if field == "quantity":
+        # Количество меняем через set_quantity: он же пересчитает статус
+        await sketches.set_quantity(sketch_id, int(value))
+    else:
+        await sketches.update(sketch_id, **{field: value})
     await state.clear()
 
     await message.answer("✅ Сохранено.")
@@ -375,7 +391,11 @@ async def cb_status(call: CallbackQuery, db: Database) -> None:
         await call.answer("Эскиз не найден", show_alert=True)
         return
 
-    await sketches.set_status(sketch_id, status)
+    if status == "available":
+        # «Вернуть в продажу» = завоз хотя бы одной штуки на склад
+        await sketches.set_quantity(sketch_id, max(1, int(sketch["quantity"] or 0)))
+    else:
+        await sketches.set_status(sketch_id, status)
     await call.answer(f"Статус: {sketch_status_label(status)}")
 
     sketch = await sketches.get(sketch_id)

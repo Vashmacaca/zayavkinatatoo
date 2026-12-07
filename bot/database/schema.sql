@@ -87,6 +87,14 @@ CREATE TABLE IF NOT EXISTS portfolio (
 );
 CREATE INDEX IF NOT EXISTS idx_portfolio_artist ON portfolio(artist_id);
 
+-- Выходные конкретного мастера: в этот день он не принимает записи
+CREATE TABLE IF NOT EXISTS artist_days_off (
+    artist_id INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+    date      TEXT NOT NULL,                     -- YYYY-MM-DD
+    PRIMARY KEY (artist_id, date)
+);
+CREATE INDEX IF NOT EXISTS idx_artist_days_off_date ON artist_days_off(date);
+
 -- Отдельные занятые часы: клиент записался по телефону, мастер занят и т.п.
 CREATE TABLE IF NOT EXISTS blocked_slots (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,

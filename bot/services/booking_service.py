@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 
 from bot.database.db import Database
+from bot.database.repositories.artist_days_off import ArtistDayOffRepository
 from bot.database.repositories.artists import ArtistRepository
 from bot.database.repositories.blocked_slots import BlockedSlotRepository
 from bot.database.repositories.bookings import BookingRepository
@@ -36,6 +37,7 @@ class BookingService:
         closed_days: ClosedDayRepository,
         blocked_slots: BlockedSlotRepository,
         artists: ArtistRepository | None = None,
+        days_off: ArtistDayOffRepository | None = None,
     ) -> None:
         self.db = db
         self.bookings = bookings
@@ -43,6 +45,8 @@ class BookingService:
         self.closed_days = closed_days
         self.blocked_slots = blocked_slots
         self.artists = artists
+        # Выходные мастеров: по умолчанию репозиторий поверх той же базы
+        self.days_off = days_off or ArtistDayOffRepository(db)
 
     # ---------- доступность ----------
 
@@ -61,6 +65,12 @@ class BookingService:
             if await self.closed_days.is_closed(date):
                 unavailable.add(date)
                 continue
+            # Выходной конкретного мастера: день ему недоступен
+            if artist_id is not None and await self.days_off.is_day_off(
+                artist_id, date
+            ):
+                unavailable.add(date)
+                continue
             if not await self.free_slots(date, now, artist_id):
                 unavailable.add(date)
 
@@ -75,17 +85,26 @@ class BookingService:
         now = now or datetime.datetime.now()
         if await self.closed_days.is_closed(date):
             return []
+        # У выбранного мастера выходной — свободных слотов нет
+        if artist_id is not None and await self.days_off.is_day_off(artist_id, date):
+            return []
 
         blocked = await self.blocked_slots.times(date)
         active = await self.artists.list_active() if self.artists else []
 
         # Без выбранного мастера слот свободен, если свободен хотя бы один мастер
         if artist_id is None and active:
+            # Мастера на выходном не участвуют в подсчёте свободных часов
+            working = []
+            for artist in active:
+                if not await self.days_off.is_day_off(int(artist["id"]), date):
+                    working.append(artist)
+
             free: list[str] = []
             for slot in work_slots():
                 if slot in blocked or is_past_slot(date, slot, now):
                     continue
-                if await self._slot_free_for_some_artist(date, slot, active):
+                if await self._slot_free_for_some_artist(date, slot, working):
                     free.append(slot)
             return free
 
@@ -110,6 +129,9 @@ class BookingService:
             return []
         result = []
         for artist in await self.artists.list_active():
+            # Мастер на выходном в этот день в список не попадает
+            if await self.days_off.is_day_off(int(artist["id"]), date):
+                continue
             if not await self.bookings.slot_busy(date, time, int(artist["id"])):
                 result.append(artist)
         return result
@@ -138,6 +160,9 @@ class BookingService:
             if artist is None or not artist["is_active"]:
                 raise BookingError("Мастер больше не принимает. Выберите другого.")
             artist_id = int(artist_id)
+            # Выходной мастера: записаться к нему в этот день нельзя
+            if await self.days_off.is_day_off(artist_id, date):
+                raise BookingError("Мастер не работает в этот день")
 
         if await self.bookings.slot_busy(date, time, artist_id):
             raise BookingError("Это время только что заняли. Выберите другой слот.")

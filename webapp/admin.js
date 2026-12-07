@@ -74,6 +74,7 @@
     artistFormOpen: false,
     styleFormOpen: false,
     portfolioArtist: null,
+    artistDaysArtist: null,
     scheduleDate: null,
   };
 
@@ -621,6 +622,7 @@
     document.body.classList.remove("adm-lock");
     if (mainEl) mainEl.replaceChildren();
     state.portfolioArtist = null;
+    state.artistDaysArtist = null;
     seq += 1;
   }
 
@@ -632,8 +634,13 @@
     await open();
   }
 
-  async function refreshCurrent() {    if (state.tab === "artists" && state.portfolioArtist) {
+  async function refreshCurrent() {
+    if (state.tab === "artists" && state.portfolioArtist) {
       await viewPortfolio(state.portfolioArtist);
+      return;
+    }
+    if (state.tab === "artists" && state.artistDaysArtist) {
+      await viewArtistDays(state.artistDaysArtist);
       return;
     }
     await loadTab();
@@ -662,6 +669,7 @@
     state.artistFormOpen = false;
     state.styleFormOpen = false;
     state.portfolioArtist = null;
+    state.artistDaysArtist = null;
     renderTabs();
     await loadTab();
   }
@@ -1282,6 +1290,7 @@
         () => viewPortfolio({ id: item.id, name: item.name || "Мастер" }),
         { small: true }
       ),
+      btn("📅 Выходные", "ghost", () => viewArtistDays(item), { small: true }),
       btn("Изменить", "ghost", () => viewArtistEdit(item), { small: true }),
       btn(active ? "Скрыть" : "Показать", "ghost", () => toggleArtist(item), {
         small: true,
@@ -1457,6 +1466,22 @@
     renderPortfolio(artist, data);
   }
 
+  const PORTFOLIO_PLACEHOLDERS = new Set([
+    "без имени",
+    "без названия",
+    "без подписи",
+    "нет названия",
+    "—",
+    "-",
+  ]);
+
+  /* Подпись работы: пустые значения и заглушки бэкенда не выводим вообще. */
+  function workTitle(item) {
+    const raw = String(item?.title ?? "").trim();
+    if (!raw) return "";
+    return PORTFOLIO_PLACEHOLDERS.has(raw.toLowerCase()) ? "" : raw;
+  }
+
   function renderPortfolio(artist, data) {
     const items = Array.isArray(data?.items) ? data.items : [];
 
@@ -1464,13 +1489,15 @@
       ? el(
           "div",
           { class: "adm-portfolio" },
-          items.map((item) =>
-            el(
+          items.map((item) => {
+            const caption = workTitle(item);
+            return el(
               "div",
               { class: "adm-portfolio__item" },
               item.photo_url
-                ? el("img", { src: item.photo_url, alt: item.title || "Работа" })
+                ? el("img", { src: item.photo_url, alt: caption || "Работа" })
                 : el("div", { class: "adm-portfolio__empty" }, "нет фото"),
+              caption ? el("div", { class: "adm-portfolio__caption" }, caption) : null,
               el(
                 "button",
                 {
@@ -1485,8 +1512,8 @@
                 },
                 "✕"
               )
-            )
-          )
+            );
+          })
         )
       : emptyBox("Работ пока нет");
 
@@ -1552,6 +1579,116 @@
     await api(`/api/admin/portfolio/${item.id}`, { method: "DELETE" });
     toast("Работа удалена", "ok");
     await viewPortfolio(artist);
+  }
+
+  /* ---------------- выходные мастера ---------------- */
+
+  async function viewArtistDays(artist, keepScroll) {
+    const current = { id: artist.id, name: artist.name || "Мастер", is_active: artist.is_active !== false };
+    state.artistDaysArtist = current;
+
+    const back = () => {
+      state.artistDaysArtist = null;
+      loadTab();
+    };
+
+    const mine = bump();
+    setMain(
+      backRow("Мастера", back),
+      section(`Выходные · ${current.name}`),
+      loadingBox("Загружаю дни…")
+    );
+
+    let data;
+    try {
+      data = await api(`/api/admin/artists/${encodeURIComponent(current.id)}/days`);
+    } catch (error) {
+      if (!isCurrent(mine)) return;
+      setMain(
+        backRow("Мастера", back),
+        section(`Выходные · ${current.name}`),
+        errorPanel(error, () => viewArtistDays(current))
+      );
+      return;
+    }
+    if (!isCurrent(mine)) return;
+
+    renderArtistDays(current, data);
+    if (keepScroll && mainEl) mainEl.scrollTop = keepScroll;
+  }
+
+  function renderArtistDays(artist, data) {
+    const days = Array.isArray(data?.days) ? data.days : [];
+    const back = () => {
+      state.artistDaysArtist = null;
+      loadTab();
+    };
+
+    const list = days.length
+      ? el(
+          "div",
+          { class: "adm-list" },
+          days.map((day) => {
+            const off = Boolean(day.off);
+            const label = day.label || day.date;
+            return el(
+              "div",
+              { class: `adm-card adm-dayoff${off ? " is-off" : ""}` },
+              el(
+                "div",
+                { class: "adm-dayoff__main" },
+                el("div", { class: "adm-card__title" }, label),
+                el("div", { class: "adm-hint adm-dayoff__state" }, off ? "выходной" : "работает")
+              ),
+              el(
+                "div",
+                { class: "adm-seg" },
+                btn("Работает", "ghost", () => setArtistDayOff(artist, day, false), {
+                  small: true,
+                  class: `adm-seg__btn is-work${off ? "" : " is-active"}`,
+                }),
+                btn("Выходной", "ghost", () => setArtistDayOff(artist, day, true), {
+                  small: true,
+                  class: `adm-seg__btn is-off${off ? " is-active" : ""}`,
+                })
+              )
+            );
+          })
+        )
+      : emptyBox("Ближайших дней нет");
+
+    setMain(
+      backRow("Мастера", back),
+      section(`Выходные · ${artist.name || ""}`),
+      el(
+        "p",
+        { class: "adm-hint" },
+        "Выходной убирает мастера из записи на этот день. Настройки применяются сразу."
+      ),
+      artist.is_active === false
+        ? el(
+            "p",
+            { class: "adm-hint adm-dayoff__warning" },
+            "Мастер скрыт — выходные всё равно можно настроить."
+          )
+        : null,
+      list
+    );
+  }
+
+  async function setArtistDayOff(artist, day, off) {
+    const scroll = mainEl ? mainEl.scrollTop : 0;
+    await api(`/api/admin/artists/${encodeURIComponent(artist.id)}/days`, {
+      method: "POST",
+      body: JSON.stringify({ date: day.date, off: Boolean(off) }),
+    });
+    toast(
+      off
+        ? `${day.label || day.date}: выходной`
+        : `${day.label || day.date}: рабочий день`,
+      "ok"
+    );
+    await viewArtistDays(artist, scroll);
   }
 
   /* ---------------- экран: стили ---------------- */
@@ -1679,7 +1816,7 @@
 
   /* ---------------- экран: график ---------------- */
 
-  async function viewSchedule(mine) {
+  async function viewSchedule(mine, keepScroll) {
     const data = await api("/api/admin/schedule");
     if (!isCurrent(mine)) return;
 
@@ -1697,97 +1834,89 @@
       days[0];
     state.scheduleDate = selected?.date || null;
 
-    const dayRows = days.map((day) => {
-      const active = day.date === state.scheduleDate;
-      const meta = [
-        day.closed ? "закрыт" : "открыт",
-        Number(day.blocked_count) ? `закрыто слотов: ${Number(day.blocked_count)}` : null,
-      ]
-        .filter(Boolean)
-        .join(" · ");
-
-      return el(
-        "div",
-        {
-          class: `adm-day ${active ? "is-active" : ""}`,
-          onClick: () => {
-            state.scheduleDate = day.date;
-            loadTab();
-          },
-        },
-        el(
-          "div",
-          { class: "adm-day__main" },
-          el("div", { class: "adm-day__label" }, day.label || day.date),
-          el("div", { class: "adm-day__meta" }, meta)
-        ),
-        el(
-          "span",
-          { class: `adm-status ${day.closed ? "adm-status--declined" : "adm-status--confirmed"}` },
-          day.closed ? "закрыт" : "открыт"
-        ),
-        btn(
-          day.closed ? "Открыть" : "Закрыть",
-          "ghost",
-          (event) => {
-            event.stopPropagation();
-            toggleDay(day);
-          },
-          { small: true }
-        )
-      );
-    });
-
-    const knownBlocked = blockedSet(selected);
-    const slotRows = slots.length
-      ? el(
-          "div",
-          { class: "adm-slots" },
-          slots.map((time) => {
-            const label = String(time);
-            const blocked = knownBlocked ? knownBlocked.has(label) : null;
-            return el(
-              "div",
-              { class: "adm-slot" },
-              el("span", { class: "adm-slot__time" }, label),
-              el(
-                "div",
-                { class: "adm-slot__btns" },
-                btn(
-                  "Свободно",
-                  "ghost",
-                  () => setSlot(selected, label, false),
-                  {
-                    small: true,
-                    class: `adm-slot__btn is-free ${blocked === false ? "is-active" : ""}`,
-                  }
-                ),
-                btn(
-                  "Закрыто",
-                  "ghost",
-                  () => setSlot(selected, label, true),
-                  {
-                    small: true,
-                    class: `adm-slot__btn is-block ${blocked === true ? "is-active" : ""}`,
-                  }
-                )
-              )
-            );
-          })
-        )
-      : emptyBox("Слоты не настроены");
+    const blocks = days.map((day) =>
+      dayBlock(day, Boolean(selected) && day.date === selected.date, slots)
+    );
 
     setMain(
       section("График"),
-      el("p", { class: "adm-hint" }, "Нажмите на день, чтобы настроить отдельные часы."),
-      el("div", { class: "adm-days" }, dayRows),
-      section(`Слоты · ${selected?.label || selected?.date || ""}`),
+      el("p", { class: "adm-hint" }, "Нажмите на день, чтобы настроить его часы."),
+      el("div", { class: "adm-days" }, blocks)
+    );
+
+    if (keepScroll && mainEl) mainEl.scrollTop = keepScroll;
+  }
+
+  /* День + его часы одним блоком: сетка слотов живёт прямо под строкой дня. */
+  function dayBlock(day, active, slots) {
+    const blocked = blockedSet(day);
+    const blockedCount = Number(day.blocked_count ?? (blocked ? blocked.size : 0)) || 0;
+    const meta = `закрыто часов: ${blockedCount}`;
+
+    const row = el(
+      "div",
+      {
+        class: `adm-day ${active ? "is-active" : ""}`,
+        role: "button",
+        tabindex: "0",
+        "aria-expanded": active ? "true" : "false",
+        "aria-label": `${day.label || day.date}, ${meta}`,
+        onClick: (event) => {
+          /* клик по кнопке внутри строки не должен переключать день */
+          if (event.target instanceof Element && event.target.closest("button")) return;
+          selectDay(day);
+        },
+        onKeydown: (event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          selectDay(day);
+        },
+      },
       el(
-        "p",
-        { class: "adm-hint" },
-        "«Закрыто» убирает время из записи на выбранный день, «Свободно» возвращает."
+        "div",
+        { class: "adm-day__main" },
+        el("div", { class: "adm-day__label" }, day.label || day.date),
+        el("div", { class: "adm-day__meta" }, meta)
       ),
-      slotRows
+      el(
+        "span",
+        { class: `adm-status ${day.closed ? "adm-status--declined" : "adm-status--confirmed"}` },
+        day.closed ? "закрыт" : "открыт"
+      ),
+      btn(
+        day.closed ? "Открыть" : "Закрыть",
+        "ghost",
+        (event) => {
+          event.stopPropagation();
+          toggleDay(day);
+        },
+        { small: true }
+      )
+    );
+
+    const panel = active
+      ? el(
+          "div",
+          { class: "adm-day__panel" },
+          el(
+            "div",
+            { class: "adm-day__panel-head" },
+            el("span", { class: "adm-day__panel-title" }, "Часы"),
+            el(
+              "span",
+              { class: "adm-day__panel-note" },
+              day.closed ? "день закрыт — часы всё равно настраиваются" : "«Свободно» / «Закрыто»"
+            )
+          ),
+          slotGrid(day, slots)
+        )
+      : null;
+
+    return el(
+      "div",
+      { class: `adm-day-block${active ? " is-active" : ""}${day.closed ? " is-closed" : ""}` },
+      row,
+      panel
     );
   }
 
@@ -1802,6 +1931,49 @@
     return result;
   }
 
+  function slotGrid(day, slots) {
+    if (!slots.length) return emptyBox("Часы не настроены");
+
+    const blocked = blockedSet(day);
+
+    return el(
+      "div",
+      { class: "adm-slots" },
+      slots.map((time) => {
+        const label = String(time);
+        const isBlocked = blocked ? blocked.has(label) : null;
+        return el(
+          "div",
+          { class: "adm-slot" },
+          el("span", { class: "adm-slot__time" }, label),
+          el(
+            "div",
+            { class: "adm-slot__btns" },
+            btn("Свободно", "ghost", () => setSlot(day, label, false), {
+              small: true,
+              class: `adm-slot__btn is-free${isBlocked === false ? " is-active" : ""}`,
+            }),
+            btn("Закрыто", "ghost", () => setSlot(day, label, true), {
+              small: true,
+              class: `adm-slot__btn is-block${isBlocked === true ? " is-active" : ""}`,
+            })
+          )
+        );
+      })
+    );
+  }
+
+  function selectDay(day) {
+    if (!day || day.date === state.scheduleDate) return;
+    const previous = state.scheduleDate;
+    state.scheduleDate = day.date;
+    const scroll = mainEl ? mainEl.scrollTop : 0;
+    viewSchedule(bump(), scroll).catch((error) => {
+      state.scheduleDate = previous;
+      toast(errMsg(error), "error");
+    });
+  }
+
   async function toggleDay(day) {
     const nextClosed = !day.closed;
     if (nextClosed) {
@@ -1811,23 +1983,25 @@
       );
       if (!ok) return;
     }
+    const scroll = mainEl ? mainEl.scrollTop : 0;
     await api("/api/admin/schedule/day", {
       method: "POST",
       body: JSON.stringify({ date: day.date, closed: nextClosed }),
     });
     toast(nextClosed ? "День закрыт" : "День открыт", "ok");
     state.scheduleDate = day.date;
-    await loadTab();
+    await viewSchedule(bump(), scroll);
   }
 
   async function setSlot(day, time, blocked) {
+    const scroll = mainEl ? mainEl.scrollTop : 0;
     await api("/api/admin/schedule/slot", {
       method: "POST",
       body: JSON.stringify({ date: day.date, time, blocked: Boolean(blocked) }),
     });
     toast(blocked ? `Время ${time} закрыто` : `Время ${time} открыто`, "ok");
     state.scheduleDate = day.date;
-    await loadTab();
+    await viewSchedule(bump(), scroll);
   }
 
   /* ---------------- публичная точка входа ---------------- */
@@ -1859,6 +2033,7 @@
     state.artistFormOpen = false;
     state.styleFormOpen = false;
     state.portfolioArtist = null;
+    state.artistDaysArtist = null;
     state.scheduleDate = null;
 
     renderTabs();

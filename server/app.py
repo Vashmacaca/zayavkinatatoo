@@ -13,6 +13,7 @@ from aiohttp import web
 from bot.config import BASE_DIR, config
 from bot.database import Database
 from bot.database.repositories import (
+    ArtistDayOffRepository,
     ArtistRepository,
     BlockedSlotRepository,
     BookingRepository,
@@ -24,7 +25,13 @@ from bot.database.repositories import (
 )
 from bot.services.booking_service import CLEAN_MODES, BookingError, BookingService
 from bot.services.notify import notify_admins
-from bot.utils.slots import future_days, human_date, human_date_long, work_slots
+from bot.utils.slots import (
+    future_days,
+    human_date,
+    human_date_long,
+    parse_date,
+    work_slots,
+)
 from bot.utils.texts import booking_status_label, money
 from bot.utils.validation import parse_price, parse_size, parse_title
 from server.auth import validate_init_data
@@ -59,6 +66,9 @@ COMMENT_MAX = 500
 STYLE_DESCRIPTION_MAX = 200
 PORTFOLIO_TITLE_MAX = 60
 
+# Заглушки старых подписей работ: в API отдаём их как пустую строку
+PORTFOLIO_TITLE_STUBS = ("Без имени", "Без названия")
+
 
 def _service(db: Database) -> BookingService:
     return BookingService(
@@ -68,6 +78,7 @@ def _service(db: Database) -> BookingService:
         closed_days=ClosedDayRepository(db),
         blocked_slots=BlockedSlotRepository(db),
         artists=ArtistRepository(db),
+        days_off=ArtistDayOffRepository(db),
     )
 
 
@@ -188,6 +199,12 @@ def _portfolio_photo_url(item) -> str | None:
     if photo_id:
         return media_url("portfolio", int(item["id"]))
     return None
+
+
+def _portfolio_title(raw: str | None) -> str:
+    """Подпись работы: пустая и заглушки «Без имени»/«Без названия» -> ''."""
+    title = str(raw or "").strip()
+    return "" if title in PORTFOLIO_TITLE_STUBS else title
 
 
 # ---------------------------------------------------------------- API
@@ -358,7 +375,7 @@ async def portfolio(request: web.Request) -> web.Response:
                 {
                     "id": int(item["id"]),
                     "photo_url": _portfolio_photo_url(item),
-                    "title": item["title"],
+                    "title": _portfolio_title(item["title"]),
                 }
                 for item in items
             ]
@@ -859,6 +876,66 @@ async def admin_artist_delete(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+async def admin_artist_days(request: web.Request) -> web.Response:
+    """Выходные мастера на период записи (тот же период, что и в графике)."""
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("artist_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный мастер")
+    artist_id = int(raw_id)
+    if await ArtistRepository(db).get(artist_id) is None:
+        return _error("Мастер не найден")
+
+    days_list = future_days()
+    off_map: dict[str, bool] = {}
+    if days_list:
+        off_map = await ArtistDayOffRepository(db).days_off_for(
+            artist_id, days_list[0], days_list[-1]
+        )
+
+    return web.json_response(
+        {
+            "days": [
+                {
+                    "date": date,
+                    "label": human_date(date),
+                    "off": bool(off_map.get(date)),
+                }
+                for date in days_list
+            ]
+        }
+    )
+
+
+async def admin_artist_day_set(request: web.Request) -> web.Response:
+    """Включает или снимает выходной мастера на конкретную дату."""
+    db: Database = request.app["db"]
+    raw_id = request.match_info.get("artist_id", "")
+    if not raw_id.isdigit():
+        return _error("Некорректный мастер")
+    artist_id = int(raw_id)
+
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    date = _text(payload, "date")
+    if not DATE_RE.match(date):
+        return _error("Некорректная дата")
+    try:
+        parse_date(date)
+    except ValueError:
+        return _error("Некорректная дата")
+
+    if await ArtistRepository(db).get(artist_id) is None:
+        return _error("Мастер не найден")
+
+    await ArtistDayOffRepository(db).set_day_off(
+        artist_id, date, bool(payload.get("off"))
+    )
+    return web.json_response({"ok": True})
+
+
 async def admin_portfolio_add(request: web.Request) -> web.Response:
     db: Database = request.app["db"]
     raw_id = request.match_info.get("artist_id", "")
@@ -876,7 +953,8 @@ async def admin_portfolio_add(request: web.Request) -> web.Response:
     except ValueError as exc:
         return _error(str(exc))
 
-    title = _text(payload, "title")
+    # Подпись необязательна: пустая строка и заглушка сохраняются как ''
+    title = _portfolio_title(_text(payload, "title"))
     if len(title) > PORTFOLIO_TITLE_MAX:
         return _error(f"Подпись должна быть до {PORTFOLIO_TITLE_MAX} символов")
 
@@ -1216,6 +1294,8 @@ def create_app(db: Database, bot: Bot) -> web.Application:
         "/api/admin/artists/{artist_id}/toggle", admin_artist_toggle
     )
     app.router.add_delete("/api/admin/artists/{artist_id}", admin_artist_delete)
+    app.router.add_get("/api/admin/artists/{artist_id}/days", admin_artist_days)
+    app.router.add_post("/api/admin/artists/{artist_id}/days", admin_artist_day_set)
     app.router.add_post(
         "/api/admin/artists/{artist_id}/portfolio", admin_portfolio_add
     )

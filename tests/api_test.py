@@ -26,6 +26,7 @@ from bot.database import Database  # noqa: E402
 from bot.database.repositories import (  # noqa: E402
     ArtistRepository,
     BookingRepository,
+    PortfolioRepository,
     SketchRepository,
     StyleRepository,
 )
@@ -374,6 +375,59 @@ async def run() -> None:
         check(response.status == 200, "фото работы не отдаётся")
         await response.read()
 
+        # 17a. подписи-заглушки нормализуются в пустую строку
+        stub_ids = []
+        for stub_title in ("Без имени", "Без названия"):
+            response = await client.post(
+                f"/api/admin/artists/{artist2}/portfolio",
+                json={
+                    "upload_id": portfolio_upload["upload_id"],
+                    "title": stub_title,
+                },
+                headers=admin_headers,
+            )
+            check(
+                response.status == 200,
+                f"работа с подписью {stub_title!r}: {response.status}",
+            )
+            stub_ids.append((await response.json())["id"])
+
+        # подпись необязательна: работу можно добавить вообще без неё
+        response = await client.post(
+            f"/api/admin/artists/{artist2}/portfolio",
+            json={"upload_id": portfolio_upload["upload_id"]},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"работа без подписи: {response.status}")
+        stub_ids.append((await response.json())["id"])
+
+        # старая работа с заглушкой в базе тоже отдаётся с пустой подписью
+        legacy_id = await PortfolioRepository(db).add(
+            artist2,
+            f"file:uploads/{portfolio_upload['upload_id']}",
+            "Без имени",
+        )
+
+        response = await client.get(
+            f"/api/portfolio?artist_id={artist2}", headers=headers
+        )
+        titles = {
+            item["id"]: item["title"]
+            for item in (await response.json())["items"]
+        }
+        for item_id in stub_ids + [legacy_id]:
+            check(
+                titles.get(item_id) == "",
+                f"подпись-заглушка не нормализовалась: {titles.get(item_id)!r}",
+            )
+        check(titles.get(portfolio_id) == "Дракон", "обычная подпись пострадала")
+
+        for item_id in stub_ids + [legacy_id]:
+            response = await client.delete(
+                f"/api/admin/portfolio/{item_id}", headers=admin_headers
+            )
+            check(response.status == 200, "не удалось убрать тестовую работу")
+
         # 18. удаление работы
         response = await client.delete(
             f"/api/admin/portfolio/{portfolio_id}", headers=admin_headers
@@ -581,7 +635,140 @@ async def run() -> None:
         check(response.status == 200, f"слоты мастера: {response.status}")
         check("slots" in await response.json(), "нет поля slots")
 
-        # 26. скрытие мастера убирает его из фильтра по стилю
+        # 26. выходной мастера: админский API и публичные эндпоинты
+        response = await client.get(
+            f"/api/admin/artists/{artist_id}/days", headers=admin_headers
+        )
+        check(response.status == 200, f"дни мастера: {response.status}")
+        artist_off_days = (await response.json())["days"]
+        check(bool(artist_off_days), "нет дней для выходных мастера")
+        check(
+            all({"date", "label", "off"} <= set(item) for item in artist_off_days),
+            "неверный формат дней выходных",
+        )
+
+        off_date = date
+        off_today = next(
+            item for item in artist_off_days if item["date"] == off_date
+        )
+        check(off_today["off"] is False, "день по умолчанию помечен выходным")
+
+        response = await client.get(
+            f"/api/slots?date={off_date}&artist_id={artist_id}", headers=headers
+        )
+        off_slots = (await response.json())["slots"]
+        check(bool(off_slots), "до выходного у мастера нет слотов")
+
+        # обычный клиент выходные не настраивает
+        response = await client.get(
+            f"/api/admin/artists/{artist_id}/days", headers=headers
+        )
+        check(
+            response.status == 403,
+            f"выходные мастера: ожидали 403, получили {response.status}",
+        )
+        response = await client.post(
+            f"/api/admin/artists/{artist_id}/days",
+            json={"date": off_date, "off": True},
+            headers=headers,
+        )
+        check(
+            response.status == 403,
+            f"смена выходного клиентом: ожидали 403, получили {response.status}",
+        )
+
+        # дата проверяется
+        response = await client.post(
+            f"/api/admin/artists/{artist_id}/days",
+            json={"date": "2026-13-40", "off": True},
+            headers=admin_headers,
+        )
+        check(response.status == 400, "некорректная дата выходного принята")
+
+        response = await client.post(
+            f"/api/admin/artists/{artist_id}/days",
+            json={"date": off_date, "off": True},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"включение выходного: {response.status}")
+        check((await response.json())["ok"] is True, "нет ok в ответе")
+
+        response = await client.get(
+            f"/api/slots?date={off_date}&artist_id={artist_id}", headers=headers
+        )
+        check(
+            (await response.json())["slots"] == [],
+            "в выходной у мастера остались слоты",
+        )
+
+        response = await client.get(
+            f"/api/days?artist_id={artist_id}", headers=headers
+        )
+        marked_day = next(
+            item
+            for item in (await response.json())["days"]
+            if item["date"] == off_date
+        )
+        check(marked_day["available"] is False, "выходной не помечен в днях")
+
+        response = await client.get(
+            f"/api/artists?date={off_date}&time={off_slots[0]}", headers=headers
+        )
+        free_artists = (await response.json())["artists"]
+        check(
+            all(item["id"] != artist_id for item in free_artists),
+            "мастер на выходном предложен клиенту",
+        )
+
+        off_payload = {
+            "sketch_id": sketch_id,
+            "artist_id": artist_id,
+            "date": off_date,
+            "time": off_slots[0],
+            "name": "Иван Петров",
+            "phone": "+7 900 111-22-33",
+            "comment": "в выходной",
+        }
+        response = await client.post(
+            "/api/bookings", json=off_payload, headers=headers
+        )
+        check(
+            response.status == 400,
+            f"запись на выходной: ожидали 400, получили {response.status}",
+        )
+        error = await response.json()
+        check(
+            "не работает" in error.get("error", ""),
+            "непонятный текст ошибки выходного",
+        )
+
+        # 27. снятие выходного возвращает слоты
+        response = await client.post(
+            f"/api/admin/artists/{artist_id}/days",
+            json={"date": off_date, "off": False},
+            headers=admin_headers,
+        )
+        check(response.status == 200, f"снятие выходного: {response.status}")
+
+        response = await client.get(
+            f"/api/slots?date={off_date}&artist_id={artist_id}", headers=headers
+        )
+        check(
+            (await response.json())["slots"] == off_slots,
+            "снятие выходного не вернуло слоты",
+        )
+
+        response = await client.get(
+            f"/api/days?artist_id={artist_id}", headers=headers
+        )
+        marked_day = next(
+            item
+            for item in (await response.json())["days"]
+            if item["date"] == off_date
+        )
+        check(marked_day["available"] is True, "день не открылся после снятия")
+
+        # 28. скрытие мастера убирает его из фильтра по стилю
         response = await client.post(
             f"/api/admin/artists/{artist2}/toggle", headers=admin_headers
         )
@@ -597,7 +784,7 @@ async def run() -> None:
             f"/api/admin/artists/{artist2}/toggle", headers=admin_headers
         )
 
-        # 27. удаление мастера и стиля
+        # 29. удаление мастера и стиля
         response = await client.delete(
             f"/api/admin/artists/{artist2}", headers=admin_headers
         )

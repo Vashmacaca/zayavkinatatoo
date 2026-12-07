@@ -544,6 +544,14 @@
       });
     }
 
+    /** Единая синхронизация подсветки, подписи и кнопки «Далее» с текущим выбором. */
+    function syncSelection() {
+      paintCards();
+      refreshReady();
+      updateHint();
+      resetWrap.hidden = !S.draft.sketch;
+    }
+
     const grid = available.length
       ? el(
           "div",
@@ -555,10 +563,10 @@
                 class: "sketch",
                 onClick: () => {
                   haptic("light");
-                  setSketch(S.draft.sketch?.id === item.id ? null : item);
-                  paintCards();
-                  refreshReady();
-                  updateHint();
+                  // Повторный тап по уже выбранному эскизу НЕ снимает выбор:
+                  // сбросить его можно только другим эскизом или кнопкой «своя идея».
+                  setSketch(item);
+                  syncSelection();
                 },
               },
               el(
@@ -622,6 +630,22 @@
 
     const uploadLabel = el("label", { class: "upload" }, uploadVisual(), fileInput);
 
+    // «Своя идея» — единственный способ снять выбор с эскиза, кроме выбора другого.
+    // Видна только когда эскиз выбран, чтобы не занимать место в пустом состоянии.
+    const resetWrap = el(
+      "div",
+      { class: "reset-selection", hidden: true },
+      btn(
+        "Выбрать свою идею",
+        "ghost",
+        () => {
+          setSketch(null);
+          syncSelection();
+        },
+        { small: true }
+      )
+    );
+
     nextButton = btn(
       "Далее",
       "primary",
@@ -646,15 +670,16 @@
       grid,
       el("div", { class: "hr" }),
       el("h2", {}, "Своя идея"),
+      resetWrap,
       field("Описание", textarea),
       field("Референс", uploadLabel),
       hint,
       nextButton
     );
 
-    paintCards();
-    refreshReady();
-    updateHint();
+    // После рендера сразу отражаем реальное состояние: подсветка выбранного эскиза,
+    // активная «Далее», подпись-подсказка и видимость сброса выбора.
+    syncSelection();
 
     if (wantCustomFocus) {
       wantCustomFocus = false;
@@ -895,6 +920,24 @@
     );
   }
 
+  /** Подписи-заглушки не считаем подписью: пустая строка или «без имени»/«без названия» → фото без текста. */
+  const EMPTY_TITLES = new Set([
+    "без имени",
+    "без названия",
+    "без подписи",
+    "no title",
+    "untitled",
+    "-",
+    "—",
+  ]);
+
+  function portfolioTitle(item) {
+    const raw = String(item?.title ?? "").trim();
+    if (!raw) return "";
+    if (EMPTY_TITLES.has(raw.toLowerCase())) return "";
+    return raw;
+  }
+
   async function openPortfolio(artist) {
     haptic("light");
     const token = ++portfolioToken;
@@ -930,8 +973,9 @@
       ? el(
           "div",
           { class: "grid portfolio" },
-          items.map((item) =>
-            el(
+          items.map((item) => {
+            const title = portfolioTitle(item);
+            return el(
               "div",
               { class: "sketch sketch--static" },
               el(
@@ -939,17 +983,20 @@
                 { class: "sketch__media" },
                 el("img", {
                   src: item.photo_url,
-                  alt: item.title || "Работа мастера",
+                  alt: title || "Работа мастера",
                   loading: "lazy",
                 })
               ),
-              el(
-                "div",
-                { class: "sketch__body" },
-                el("div", { class: "sketch__title" }, item.title || "Без названия")
-              )
-            )
-          )
+              // Нет подписи — нет и блока под фото: сетка не «прыгает» от пустых строк.
+              title
+                ? el(
+                    "div",
+                    { class: "sketch__body" },
+                    el("div", { class: "sketch__title" }, title)
+                  )
+                : null
+            );
+          })
         )
       : el("div", { class: "empty" }, "Пока нет работ");
 

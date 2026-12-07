@@ -36,6 +36,9 @@
 .portfolio {
   gap: 10px;
   margin-bottom: 4px;
+  /* работы без подписи короче: карточки не растягиваем на высоту соседа,
+     иначе под фото появляется пустая плашка */
+  align-items: start;
 }
 
 .sketch--static,
@@ -98,6 +101,17 @@
 
 .sketch.is-selected .sketch__title {
   color: var(--accent);
+}
+
+/* ---------- сброс выбора эскиза («своя идея») ---------- */
+
+.reset-selection {
+  display: flex;
+  margin: -2px 0 12px;
+}
+
+.reset-selection[hidden] {
+  display: none;
 }
 
 /* ---------- защита от вылезания за экран ---------- */

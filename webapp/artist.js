@@ -741,7 +741,14 @@
       [dateLabel === "—" ? "" : dateLabel, time === "—" ? "" : time]
         .filter(Boolean)
         .join(" · ") || "Дата уточняется";
-    const work = item && item.sketch ? `«${item.sketch}»` : item && item.is_custom ? "Своя идея" : "—";
+    const work =
+      item && item.kind === "consultation"
+        ? "Консультация"
+        : item && item.sketch
+          ? `«${item.sketch}»`
+          : item && item.is_custom
+            ? "Своя идея"
+            : "—";
 
     const rows = el(
       "div",

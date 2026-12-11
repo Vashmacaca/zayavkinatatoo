@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     date           TEXT NOT NULL,                    -- YYYY-MM-DD
     time           TEXT NOT NULL,                    -- HH:MM
     comment        TEXT,
+    kind           TEXT NOT NULL DEFAULT 'booking',  -- booking | consultation
     status         TEXT NOT NULL DEFAULT 'new',      -- new|confirmed|done|declined|cancelled
     status_seen    INTEGER NOT NULL DEFAULT 1,       -- 0 = клиент ещё не видел смену статуса
     created_at     TEXT NOT NULL DEFAULT (datetime('now')),

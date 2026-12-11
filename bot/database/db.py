@@ -64,6 +64,13 @@ class Database:
             )
             await self.conn.commit()
 
+        if "kind" not in columns:
+            await self.conn.execute(
+                "ALTER TABLE bookings ADD COLUMN kind TEXT NOT NULL DEFAULT 'booking'"
+            )
+            await self.conn.commit()
+            logger.info("Миграция: в bookings добавлена колонка kind")
+
         artist_columns = {
             str(row["name"])
             for row in await self.fetch_all("PRAGMA table_info(artists)")

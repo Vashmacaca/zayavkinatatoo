@@ -1302,7 +1302,14 @@
           )
         : infoRow("Телефон", "—"),
       infoRow("Мастер", item.artist || "—"),
-      infoRow("Эскиз", item.is_custom || !item.sketch ? "Своя идея" : `«${item.sketch}»`)
+      infoRow(
+        "Эскиз",
+        item.kind === "consultation"
+          ? "Консультация"
+          : item.is_custom || !item.sketch
+            ? "Своя идея"
+            : `«${item.sketch}»`
+      )
     );
 
     const actions = el("div", { class: "adm-actions" });

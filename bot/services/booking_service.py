@@ -176,8 +176,16 @@ class BookingService:
         if await self.bookings.slot_busy(date, time, artist_id):
             raise BookingError("Это время только что заняли. Выберите другой слот.")
 
+        kind = str(form.get("kind") or "booking")
+        if kind not in ("booking", "consultation"):
+            raise BookingError("Некорректный тип записи.")
+
         sketch_id = form.get("sketch_id")
-        if sketch_id:
+        if kind == "consultation":
+            # Консультация: эскиз не нужен и не списывается, идею можно описать
+            # в комментарии (необязательно). Слот проверен выше так же, как у сеанса.
+            sketch_id = None
+        elif sketch_id:
             sketch = await self.sketches.get(int(sketch_id))
             if sketch is None or not sketch["is_active"]:
                 raise BookingError("Эскиз больше недоступен.")
@@ -215,6 +223,7 @@ class BookingService:
                     date=date,
                     time=time,
                     comment=form.get("comment"),
+                    kind=kind,
                 )
         except sqlite3.IntegrityError:
             raise BookingError(

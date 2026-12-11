@@ -17,6 +17,10 @@ BOOKING_STATUSES: dict[str, str] = {
 
 ACTIVE_STATUSES = ("new", "confirmed")
 
+# Тип записи: обычный сеанс или консультация. Консультация занимает тот же
+# слот мастера (дата/время, выходные, blocked_slots), но без эскиза.
+BOOKING_KINDS = ("booking", "consultation")
+
 
 class BookingRepository:
     def __init__(self, db: Database) -> None:
@@ -34,13 +38,14 @@ class BookingRepository:
         time: str,
         comment: str | None,
         artist_id: int | None = None,
+        kind: str = "booking",
     ) -> int:
         return await self.db.insert(
             """
             INSERT INTO bookings
                 (user_id, sketch_id, artist_id, is_custom, custom_photo_id,
-                 customer_name, phone, date, time, comment)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 customer_name, phone, date, time, comment, kind)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 user_id,
@@ -53,6 +58,7 @@ class BookingRepository:
                 date,
                 time,
                 comment,
+                kind,
             ),
         )
 

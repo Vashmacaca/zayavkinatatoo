@@ -74,6 +74,13 @@ def new_booking_text(booking, sketch_title: str | None) -> str:
         f"Телефон: <code>{esc(_booking_value(booking, 'phone'))}</code>",
     ]
 
+    if _booking_value(booking, "kind") == "consultation":
+        lines.append("Тип: консультация")
+        comment = _booking_value(booking, "comment")
+        if comment:
+            lines.append(f"Комментарий: {esc(comment)}")
+        return "\n".join(lines)
+
     raw_custom = _booking_value(booking, "is_custom")
     is_custom = raw_custom not in ("", "0", "False", "false")
     if is_custom or not sketch_title:

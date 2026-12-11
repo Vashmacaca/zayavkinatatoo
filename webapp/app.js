@@ -53,6 +53,8 @@
     slotsArtist: undefined,
     time: null,
     artistIndex: 0,
+    /** Идёт ли сейчас запись на консультацию (без эскиза, тот же слот мастера). */
+    consultation: false,
     draft: {
       sketch: null,
       customText: "",
@@ -577,7 +579,10 @@
   }
 
   function showHome() {
-    const secondary = [btn("Мои записи", "ghost", () => showMy())];
+    const secondary = [
+      btn("Записаться на консультацию", "ghost", () => startConsultation()),
+      btn("Мои записи", "ghost", () => showMy()),
+    ];
     if (S.isArtist) {
       secondary.push(btn("Кабинет мастера", "ghost", () => openArtist()));
     }
@@ -843,6 +848,7 @@
     /** «Далее» из каталога: своя идея уже выбрана, идём на шаг мастера. */
     function startCustomBooking() {
       if (!customIdeaReady()) return;
+      S.consultation = false;
       setSketch(null);
       S.customOpen = false;
       S.step = 1;
@@ -923,6 +929,7 @@
     // Карточка открывается и у закончившегося эскиза — записаться можно только при остатке > 0.
     const action = available
       ? btn("Записаться на этот эскиз", "primary", () => {
+          S.consultation = false;
           setSketch(item);
           closeSheet();
           S.customOpen = false;
@@ -982,6 +989,19 @@
   /* ---------------- запись: поток ---------------- */
 
   /** Смена эскиза сбрасывает зависимые от стиля выборы (мастер/дата/время). */
+  /** «Записаться на консультацию»: эскиз не нужен, дальше — мастер, дата/время, контакты. */
+  function startConsultation() {
+    S.consultation = true;
+    setSketch(null);
+    S.customOpen = false;
+    S.draft.customText = "";
+    S.draft.uploadId = null;
+    S.draft.uploadUrl = null;
+    S.step = 1;
+    S.artistIndex = 0;
+    renderBooking();
+  }
+
   function setSketch(item) {
     const previousId = S.draft.sketch?.id ?? null;
     S.draft.sketch = item || null;
@@ -1035,6 +1055,11 @@
     return topbar(() => {
       // Шаг 1 (мастер) — обратно в каталог со сбросом выбора.
       if (S.step <= 1) {
+        if (S.consultation) {
+          S.consultation = false;
+          showHome();
+          return;
+        }
         backToCatalog();
         return;
       }
@@ -1757,9 +1782,13 @@
     const sketch = S.draft.sketch;
 
     // Маркеры строк — красные точки из CSS, без эмодзи.
-    rows.push([null, "Работа", sketch ? `«${sketch.title}»` : "Своя идея"]);
+    if (S.consultation) {
+      rows.push([null, "Тип", "Консультация"]);
+    } else {
+      rows.push([null, "Работа", sketch ? `«${sketch.title}»` : "Своя идея"]);
+    }
 
-    if (!sketch) {
+    if (!sketch && !S.consultation) {
       const text = (S.draft.customText || "").trim();
       if (text) {
         rows.push([null, "Идея", text.length > 70 ? `${text.slice(0, 70)}…` : text]);
@@ -1925,10 +1954,22 @@
             // референс относится только к «своей идее»: для эскиза работа задана эскизом
             upload_id: S.draft.sketch ? null : S.draft.uploadId || null,
           };
-          const data = await api("/api/bookings", {
-            method: "POST",
-            body: JSON.stringify(payload),
-          });
+          const data = S.consultation
+            ? await api("/api/consultations", {
+                method: "POST",
+                body: JSON.stringify({
+                  artist_id: payload.artist_id,
+                  date: payload.date,
+                  time: payload.time,
+                  name: payload.name,
+                  phone: payload.phone,
+                  comment: payload.comment,
+                }),
+              })
+            : await api("/api/bookings", {
+                method: "POST",
+                body: JSON.stringify(payload),
+              });
           showSuccess(data);
         } catch (error) {
           // Эскиз только что закончился (отмена/другая запись): кэш каталога устарел.
@@ -1975,8 +2016,10 @@
   }
 
   function showSuccess(data) {
+    const isConsultation = S.consultation || data?.kind === "consultation";
     const keepName = S.draft.name;
     const keepPhone = S.draft.phone;
+    S.consultation = false;
 
     S.draft = {
       sketch: null,
@@ -2010,7 +2053,11 @@
           el("span", { class: "success__check-mark" }, "✓")
         ),
         el("span", { class: "label success__label" }, "Готово"),
-        el("h1", { class: "success__title" }, "Запись создана"),
+        el(
+          "h1",
+          { class: "success__title" },
+          isConsultation ? "Консультация записана" : "Запись создана"
+        ),
         el("div", { class: "success__number" }, `№${data?.id ?? "—"}`),
         el(
           "p",
@@ -2023,7 +2070,13 @@
       el(
         "div",
         { class: "card success__note" },
-        el("p", {}, "Заявка ушла мастеру. Он подтвердит запись и напишет вам в Telegram.")
+        el(
+          "p",
+          {},
+          isConsultation
+            ? "Заявка ушла мастеру. Он подтвердит консультацию и напишет вам в Telegram."
+            : "Заявка ушла мастеру. Он подтвердит запись и напишет вам в Telegram."
+        )
       ),
       el(
         "div",
@@ -2080,7 +2133,15 @@
       el(
         "div",
         { class: "booking__rows" },
-        metaRow(null, "Работа", item.sketch ? `«${item.sketch}»` : "Своя идея"),
+        metaRow(
+          null,
+          "Работа",
+          item.kind === "consultation"
+            ? "Консультация"
+            : item.sketch
+              ? `«${item.sketch}»`
+              : "Своя идея"
+        ),
         item.artist ? metaRow(null, "Мастер", item.artist) : null
       ),
       item.can_cancel

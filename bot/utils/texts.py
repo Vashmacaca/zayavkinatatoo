@@ -54,7 +54,10 @@ def booking_summary(row, *, max_len: int | None = None) -> str:
             "",
         ]
 
-        if row["is_custom"]:
+        kind = row["kind"] if "kind" in row.keys() else "booking"
+        if kind == "consultation":
+            lines.append("Тип: 💬 консультация")
+        elif row["is_custom"]:
             lines.append("Эскиз: ✏️ своя идея (по референсу клиента)")
         elif row["sketch_title"]:
             lines.append(f"Эскиз: «{esc(row['sketch_title'])}»")

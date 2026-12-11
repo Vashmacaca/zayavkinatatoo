@@ -25,7 +25,13 @@ def _targets() -> list[int]:
 
 async def notify_admins(bot: Bot, booking, username: str | None) -> None:
     """Дублирует новую запись всем админам и в ADMIN_CHAT_ID."""
-    text = "🔔 <b>Новая заявка на сеанс</b>\n\n" + booking_summary(booking)
+    kind = booking["kind"] if "kind" in booking.keys() else "booking"
+    title = (
+        "🔔 <b>Новая консультация</b>"
+        if kind == "consultation"
+        else "🔔 <b>Новая заявка на сеанс</b>"
+    )
+    text = title + "\n\n" + booking_summary(booking)
     if username:
         text += f"\n\nСвязаться: @{username}"
 

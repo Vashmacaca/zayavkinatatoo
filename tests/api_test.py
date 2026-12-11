@@ -264,6 +264,76 @@ async def run() -> None:
             "референс не ушёл админу",
         )
 
+        # 10a. консультация: тот же слот, без эскиза, видна клиенту и админу
+        # слот выше уже занят «своей идеей» — берём следующий свободный у мастера
+        response = await client.get(
+            f"/api/slots?date={date}&artist_id={artist_id}", headers=headers
+        )
+        consult_slots = (await response.json())["slots"]
+        check(bool(consult_slots), "нет свободного слота для консультации")
+        consult_slot = consult_slots[0]
+        consult_payload = {
+            "artist_id": artist_id,
+            "date": date,
+            "time": consult_slot,
+            "name": "Иван Петров",
+            "phone": "+7 900 111-22-33",
+            "comment": "Обсудить идею тату",
+        }
+        response = await client.post(
+            "/api/consultations", json=consult_payload, headers=headers
+        )
+        check(response.status == 200, f"консультация: {response.status}")
+        consult_created = await response.json()
+        consult_id = consult_created["id"]
+        check(consult_created["kind"] == "consultation", "нет kind в ответе")
+        check(consult_created["artist"] == "Аня", "мастер не попал в ответ")
+
+        consult_row = await bookings.get(consult_id)
+        check(consult_row is not None, "консультации нет в БД")
+        check(consult_row["kind"] == "consultation", "kind не сохранился")
+        check(consult_row["sketch_id"] is None, "у консультации есть эскиз")
+        check(consult_row["status"] == "new", "статус консультации не new")
+
+        # тот же слот у того же мастера второй раз не продаётся
+        response = await client.post(
+            "/api/consultations", json=consult_payload, headers=headers
+        )
+        check(response.status == 400, "консультация заняла чужой слот")
+
+        # валидация: короткое имя и плохой телефон отклоняются
+        bad_payload = dict(consult_payload, name="Я", time="11:00")
+        response = await client.post(
+            "/api/consultations", json=bad_payload, headers=headers
+        )
+        check(response.status == 400, "консультация с коротким именем прошла")
+
+        bad_payload = dict(consult_payload, phone="123", time="11:00")
+        response = await client.post(
+            "/api/consultations", json=bad_payload, headers=headers
+        )
+        check(response.status == 400, "консультация с плохим телефоном прошла")
+
+        # клиент видит консультацию в «Мои записи» с kind
+        response = await client.get("/api/bookings", headers=headers)
+        mine_consult = (await response.json())["items"]
+        consult_item = next(
+            (item for item in mine_consult if item["id"] == consult_id), None
+        )
+        check(consult_item is not None, "консультации нет в списке клиента")
+        check(consult_item["kind"] == "consultation", "kind не пришёл клиенту")
+
+        # админ видит консультацию в списке записей
+        response = await client.get(
+            "/api/admin/bookings?status=new", headers=admin_headers
+        )
+        admin_consult = (await response.json())["items"]
+        consult_admin = next(
+            (item for item in admin_consult if item["id"] == consult_id), None
+        )
+        check(consult_admin is not None, "админ не видит консультацию")
+        check(consult_admin["kind"] == "consultation", "kind не пришёл админу")
+
         # 10. статика Mini App отдаётся
         response = await client.get("/")
         check(response.status == 200, "index.html не отдаётся")
@@ -303,7 +373,7 @@ async def run() -> None:
             "revenue_done",
         ):
             check(key in stats, f"в статистике нет {key}")
-        check(stats["bookings_total"] == 2, "в статистике неверное число записей")
+        check(stats["bookings_total"] == 3, "в статистике неверное число записей")
         check(stats["by_status"].get("cancelled") == 1, "нет статусов записей")
 
         # 13. bootstrap помечает админа
@@ -575,7 +645,7 @@ async def run() -> None:
         )
         check(response.status == 200, f"admin bookings: {response.status}")
         admin_rows = (await response.json())["items"]
-        check(len(admin_rows) == 2, "админ видит не все записи")
+        check(len(admin_rows) == 3, "админ видит не все записи")
         row = next(item for item in admin_rows if item["id"] == custom_id)
         check(row["customer"] == "Иван Петров", "имя клиента потерялось")
         check(row["phone"], "телефон клиента потерялся")
@@ -585,7 +655,7 @@ async def run() -> None:
         response = await client.get(
             "/api/admin/bookings?status=new", headers=admin_headers
         )
-        check(len((await response.json())["items"]) == 1, "фильтр статуса не работает")
+        check(len((await response.json())["items"]) == 2, "фильтр статуса не работает")
 
         # 23. смена статуса и удаление записи
         response = await client.post(
@@ -613,7 +683,7 @@ async def run() -> None:
         response = await client.delete(
             "/api/admin/bookings?status=all", headers=admin_headers
         )
-        check((await response.json())["removed"] == 1, "очистка не удалила запись")
+        check((await response.json())["removed"] == 2, "очистка не удалила запись")
 
         response = await client.get("/api/admin/overview", headers=admin_headers)
         stats = (await response.json())["stats"]

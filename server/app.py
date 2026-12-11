@@ -545,6 +545,83 @@ async def create_booking(request: web.Request) -> web.Response:
     )
 
 
+async def create_consultation(request: web.Request) -> web.Response:
+    """Запись на консультацию: тот же слот мастера, но без эскиза.
+
+    Пишется в bookings с kind='consultation' — поэтому слоты, выходные
+    мастера, blocked_slots, статусы, админка и кабинет мастера работают
+    без отдельных таблиц и проверок.
+    """
+    db: Database = request.app["db"]
+    bot: Bot = request.app["bot"]
+    user = await _current_user(request)
+
+    payload = await _payload(request)
+    if payload is None:
+        return _error("Некорректный запрос")
+
+    name = str(payload.get("name") or "").strip()
+    phone = str(payload.get("phone") or "").strip()
+    date = str(payload.get("date") or "").strip()
+    time = str(payload.get("time") or "").strip()
+    comment = str(payload.get("comment") or "").strip()
+
+    if not 2 <= len(name) <= 60:
+        return _error("Укажите имя (2–60 символов)")
+    if not 10 <= len(re.sub(r"\D", "", phone)) <= 15:
+        return _error("Укажите корректный телефон")
+    if not DATE_RE.match(date) or not TIME_RE.match(time):
+        return _error("Выберите дату и время")
+    if len(comment) > COMMENT_MAX:
+        return _error(f"Слишком длинный комментарий (до {COMMENT_MAX} символов)")
+
+    raw_artist = payload.get("artist_id")
+    if raw_artist is None or raw_artist == "":
+        artist_id = None
+    elif isinstance(raw_artist, bool) or not str(raw_artist).strip().isdigit():
+        return _error("Некорректный мастер")
+    else:
+        artist_id = int(str(raw_artist).strip())
+
+    form = {
+        "kind": "consultation",
+        "sketch_id": None,
+        "artist_id": artist_id,
+        "is_custom": False,
+        "custom_photo_id": None,
+        "customer_name": name,
+        "phone": phone,
+        "date": date,
+        "time": time,
+        "comment": comment or None,
+    }
+
+    try:
+        booking_id = await _service(db).create(int(user["id"]), form)
+    except BookingError as exc:
+        return _error(str(exc))
+
+    row = await BookingRepository(db).with_sketch(booking_id)
+    if row is not None:
+        await notify_admins(bot, row, username=user["username"])
+
+    if artist_id is not None and row is not None:
+        artist_row = await ArtistRepository(db).get(int(artist_id))
+        if artist_row is not None:
+            await notify_artist_new_booking(bot, artist_row, row, None)
+
+    return web.json_response(
+        {
+            "id": booking_id,
+            "kind": "consultation",
+            "date": date,
+            "label": human_date_long(date),
+            "time": time,
+            "artist": row["artist_name"] if row is not None else None,
+        }
+    )
+
+
 async def my_bookings(request: web.Request) -> web.Response:
     db: Database = request.app["db"]
     user = await _current_user(request)
@@ -563,6 +640,7 @@ async def my_bookings(request: web.Request) -> web.Response:
                 "artist": row["artist_name"] if "artist_name" in row.keys() else None,
                 "sketch": row["sketch_title"] if "sketch_title" in row.keys() else None,
                 "is_custom": bool(row["is_custom"]),
+                "kind": row["kind"] if "kind" in row.keys() else "booking",
                 "can_cancel": row["status"] in {"new", "confirmed"},
             }
         )
@@ -644,6 +722,7 @@ async def artist_bookings(request: web.Request) -> web.Response:
             "phone": row["phone"],
             "sketch": row["sketch_title"] if "sketch_title" in row.keys() else None,
             "is_custom": bool(row["is_custom"]),
+            "kind": row["kind"] if "kind" in row.keys() else "booking",
             "status": row["status"],
             "status_label": booking_status_label(row["status"]),
         }
@@ -946,6 +1025,7 @@ async def admin_bookings(request: web.Request) -> web.Response:
             "artist": row["artist_name"] if "artist_name" in row.keys() else None,
             "sketch": row["sketch_title"] if "sketch_title" in row.keys() else None,
             "is_custom": bool(row["is_custom"]),
+            "kind": row["kind"] if "kind" in row.keys() else "booking",
         }
         for row in rows
     ]
@@ -1668,6 +1748,7 @@ def create_app(db: Database, bot: Bot) -> web.Application:
     app.router.add_get("/api/artists", artists)
     app.router.add_get("/api/portfolio", portfolio)
     app.router.add_post("/api/bookings", create_booking)
+    app.router.add_post("/api/consultations", create_consultation)
     app.router.add_get("/api/bookings", my_bookings)
     app.router.add_post("/api/bookings/{booking_id}/cancel", cancel_booking)
     app.router.add_post("/api/upload", upload)

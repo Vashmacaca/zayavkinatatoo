@@ -1723,8 +1723,23 @@ async def errors_middleware(request: web.Request, handler):
         return web.json_response({"error": "Внутренняя ошибка"}, status=500)
 
 
+@web.middleware
+async def cache_middleware(request: web.Request, handler):
+    """Статика и главная страница: всегда ревалидировать с сервером.
+
+    Без Cache-Control WebView Telegram держит старые app.js по эвристике
+    от Last-Modified, и обновления интерфейса не доходят до телефонов.
+    """
+    response = await handler(request)
+    if request.path == "/" or request.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
+
 async def index(request: web.Request) -> web.Response:
-    return web.FileResponse(WEBAPP_DIR / "index.html")
+    response = web.FileResponse(WEBAPP_DIR / "index.html")
+    response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
 
 
 async def favicon(request: web.Request) -> web.Response:
@@ -1737,6 +1752,7 @@ def create_app(db: Database, bot: Bot) -> web.Application:
     app["bot"] = bot
 
     app.middlewares.append(errors_middleware)
+    app.middlewares.append(cache_middleware)
     app.middlewares.append(auth_middleware)
     app.middlewares.append(admin_middleware)
     app.middlewares.append(artist_middleware)
